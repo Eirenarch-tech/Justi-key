@@ -274,7 +274,7 @@ def story(args):
         ok(f"{total} observations stored")
 
         # ------------------------------------------------------------------
-        step(2, "The history is sealed -- even the database cannot be read")
+        step(2, "The history is sealed -- plates do not appear in the database file")
         conn = db.get_connection()
         row = conn.execute("SELECT * FROM lpr_events ORDER BY id LIMIT 1").fetchone()
         conn.close()
@@ -291,9 +291,11 @@ def story(args):
         leaked = [p for p in plates if p.encode() in raw]
         expect(not leaked, f"plaintext plates found on disk: {leaked}")
         ok(f"scanned the raw database file: 0 of {len(plates)} plates appear in it")
-        note("The web app can write these records but cannot open them. Opening one needs a")
-        note("signed approval from a second person (next step). See docs/threat-model.md for")
-        note("what this does NOT protect against.")
+        note("The web app can write these records. In this laptop demo (local mode)")
+        note("the same process can also open them; the split only holds with a")
+        note("separate disclosure service. Opening still needs a signed approval from")
+        note("a second person (next step). See docs/threat-model.md for what this")
+        note("does NOT protect against.")
 
         # ------------------------------------------------------------------
         step(3, "A two-person, narrowly scoped unlock")

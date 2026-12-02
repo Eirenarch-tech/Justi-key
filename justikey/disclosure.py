@@ -2,8 +2,11 @@
 
 Stages 2-3 of docs/capability-model.md.
 
-The application seals observations with a public key and cannot open them.
-Everything that turns a sealed record back into a plate passes through here,
+The write path seals observations with a public key. Opening them requires
+the disclosure private key, which this process holds only in `local` mode
+(the default laptop demo). In `remote` mode the application holds only the
+public half and cannot open a stored plate.
+Everything that turns a sealed record back into a plate still passes through here,
 and this service will not open anything without a valid approver signature
 over the exact scope being claimed.
 
@@ -17,8 +20,9 @@ caller:
   * the approver's public key -- it holds its own registry, so a compromised
     application cannot present a key it controls and forge approvals;
   * the blind-index key -- it derives scope tokens itself, which is also why
-    the application no longer holds that key at all (see the threat model:
-    plates are low-entropy and a held index key means offline enumeration);
+    in remote mode the application no longer holds that key at all (see the
+    threat model: plates are low-entropy and a held index key means offline
+    enumeration);
   * the selection of rows -- the candidate set is a hint, never authority.
 
 Scope is decided from the blind index and the timestamp, never by opening a

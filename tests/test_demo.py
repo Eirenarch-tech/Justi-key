@@ -36,7 +36,9 @@ class TestGuidedDemo(unittest.TestCase):
             self.assertEqual(p.returncode, 0, out)
             for needle in ("0 of 13 plates appear", "4 records disclosed",
                            "DENIED and logged", "the hash chain breaks",
-                           "prove entries were removed", "Story complete"):
+                           "prove entries were removed", "Story complete",
+                           "laptop demo (local mode)",
+                           "split only holds with a"):
                 self.assertIn(needle, out)
 
 
