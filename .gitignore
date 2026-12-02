@@ -31,3 +31,7 @@ service.key
 *.ceremony.json
 *.data-key.legacy
 *.data-key.new
+
+# Throw-away data written by scripts/demo.py
+demo_data/
+*.anchors.jsonl

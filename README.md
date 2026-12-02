@@ -17,6 +17,54 @@ Python standard library with a single dependency — `cryptography`, for
 AES-256-GCM encryption at rest — and no external services, so the whole
 workflow can be exercised on a laptop.
 
+## Run the demo in 2 minutes
+
+> **Laboratory prototype.** The data is synthetic, the demo accounts are public in
+> this README, and nothing here is a deployable system or a legal-compliance
+> certificate. See [Known limitations](#known-limitations-of-this-prototype).
+
+```bash
+python3 -m pip install -r requirements.txt   # one dependency: cryptography
+python3 scripts/demo.py                      # or: scripts/demo.sh   or: make demo
+```
+
+That one command starts a throw-away JustiKey and an independent audit witness (in
+`./demo_data`, wiped on every run, never your real database) and acts out the whole
+idea against the real web app, in about two seconds:
+
+1. **Plates arrive.** 28 synthetic observations from a sample feed plus live traffic
+   from the camera simulator are ingested.
+2. **The history is sealed.** The demo reads the raw database file and shows that none
+   of the plates appear in it; each record is sealed to a key the web application
+   cannot use.
+3. **A two-person, scoped unlock.** `officer1` files a request for one plate in one time
+   window and is refused until `supervisor1` signs an approval (password + one-time
+   code). `officer1` may then read that plate's four sightings, and nothing else: a
+   second plate on the same approval is denied and logged. Self-approval is refused.
+4. **The ledger is verified, then attacked.** The independent verifier checks the hash
+   chain, the signed checkpoints and the witness. Then, on *copies*, the demo (a) rewrites
+   one entry (the chain breaks at that entry) and (b) deletes the disclosure and everything
+   after it (the chain still looks fine, but the checkpoints and the witness prove
+   entries were removed).
+
+When the story ends the web UI stays up so you can click around:
+`http://127.0.0.1:8080/login` with `officer1` / `Requester#2026!`, `supervisor1` /
+`Approver#2026!`, `auditor1` / `Auditor#2026!`. Codes for the second factor:
+`JUSTIKEY_DB=demo_data/justikey.db python3 scripts/show_totp.py officer1`. Press Ctrl-C to
+stop. Useful flags: `--no-serve` (run the story and exit), `--port`, `--witness-port`,
+`--data-dir`, and `--screenshots DIR` (needs `pip install playwright` and a Chrome or
+Chromium).
+
+| Counts only, no plates | Second person signs | One plate, one window | Ledger verified |
+|---|---|---|---|
+| ![dashboard](docs/demo/02_dashboard_counts_only.png) | ![approval](docs/demo/03_two_person_approval.png) | ![disclosure](docs/demo/04_scoped_disclosure.png) | ![verify](docs/demo/06_audit_verify.png) |
+
+The story is covered by `tests/test_demo.py`, so it fails the build if any step stops
+behaving as described. What the demo does **not** show is as important: the disclosure
+key still lives in a file the service reads (see the threat model), there is no real
+plate recognition (the edge agent ships with a stub), and the WebAuthn browser
+ceremonies are not built.
+
 ## Quickstart
 
 Requires Python 3.9+ and `pip install -r requirements.txt`.
@@ -110,6 +158,7 @@ justikey/
   seed.py        deterministic demo accounts + sensor API key
 
 scripts/
+  demo.py           guided one-command demo (also scripts/demo.sh, make demo)
   run_server.py     start the app (seeds demo data on first run)
   simulator.py      synthetic ALPR observation generator (no camera needed)
   show_totp.py      dev helper: current TOTP code for a demo account
@@ -143,6 +192,7 @@ tests/
   test_signed_ingest.py request signing, replay refusal, need-to-know
   test_approval_signing.py post-approval tampering, forgery, receipts
   test_sealing.py     envelope binding, scoped disclosure, index-key withholding
+  test_demo.py        the guided demo's whole story, end to end
 ```
 
 ## Storage formats: v1, v2, v3
