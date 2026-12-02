@@ -322,7 +322,7 @@ class TestTheProductionInvariant(unittest.TestCase):
         import subprocess
 
         process = subprocess.Popen(
-            [sys.executable, os.path.join(ROOT, "scripts", "custodian_server.py"),
+            [sys.executable, "-u", os.path.join(ROOT, "scripts", "custodian_server.py"),
              "--client-secret", "s" * 32, "--index-key", "11" * 32,
              "--ledger", os.path.join(self.dir, "ledger.db"),
              "--presence-mode", "off", "--key-file", self.key_file,
