@@ -265,7 +265,7 @@ def story(args):
             resp = json.loads(r.read())
         ok(f"sample feed: {len(sample)} synthetic observations ingested -> {json.dumps(resp)[:120]}")
         say(f"  {DIM}running the camera simulator for some live background traffic...{RESET}")
-        rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key", api_key,
+        rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key=" + api_key,
                          "--count", "8", "--interval", "0.05"], env)
         expect(rc == 0, "simulator failed")
         conn = db.get_connection()
@@ -411,6 +411,13 @@ def story(args):
         if args.screenshots:
             take_screenshots(args.screenshots, base, target, auth_id, opt,
                              {"officer1": officer_cookies, "supervisor1": sup_cookies, "auditor1": aud_cookies})
+
+        # the header's Logout button must work (it is a CSRF-protected POST)
+        _, dash, _ = sup.get("/dashboard")
+        _, _, url = sup.post("/logout", {"csrf_token": sup.csrf(dash)})
+        _, _, after = sup.get("/dashboard")
+        expect(url.endswith("/login") and after.endswith("/login"), f"logout failed ({url}, {after})")
+        ok("supervisor1 clicks Logout: signed out, and the dashboard asks for a login again")
 
         if args.no_serve:
             return 0
