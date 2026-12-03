@@ -47,7 +47,7 @@ class ApprovalFixture(unittest.TestCase):
         self.now = timeutil.now()
         models.insert_event(
             self.conn, "SECRET99", timeutil.to_canonical(self.now - timedelta(hours=1)),
-            "CAM-1", 0.95, "Elm Street Depot", "claimed", source_ref=self.source)
+            "CAM-1", 0.99, "Elm Street Depot", "claimed", source_ref=self.source, agreement_count=3)
 
     def tearDown(self):
         self.conn.close()

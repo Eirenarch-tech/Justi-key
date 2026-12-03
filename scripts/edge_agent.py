@@ -43,7 +43,9 @@ from datetime import datetime, timezone
 from urllib import error, request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _signing import signed_headers  # noqa: E402
+from justikey import confidence as certainty  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -97,10 +99,14 @@ def _parse_recognizer_output(text):
         for line in text.splitlines():
             parts = [p.strip() for p in line.split(",")]
             if parts and parts[0]:
+                if len(parts) < 2 or parts[1] == "":
+                    out.append((parts[0].upper(), None))
+                    continue
                 try:
-                    confidence = float(parts[1]) if len(parts) > 1 else 0.9
+                    confidence = float(parts[1])
                 except ValueError:
-                    confidence = 0.9
+                    out.append((parts[0].upper(), None))
+                    continue
                 out.append((parts[0].upper(), confidence))
         return out
 
@@ -113,10 +119,14 @@ def _parse_recognizer_output(text):
         if isinstance(item, dict):
             plate = item.get("plate") or item.get("plate_number") or item.get("text")
             if plate:
+                if "confidence" not in item and "score" not in item:
+                    out.append((str(plate).upper(), None))
+                    continue
                 try:
-                    confidence = float(item.get("confidence", 0.9))
+                    confidence = float(item.get("confidence", item.get("score")))
                 except (TypeError, ValueError):
-                    confidence = 0.9
+                    out.append((str(plate).upper(), None))
+                    continue
                 out.append((str(plate).upper(), confidence))
     return out
 
@@ -260,10 +270,17 @@ def flush(buffer, url, api_key, batch_size, timeout=10):
 # ---------------------------------------------------------------------------
 
 def observe(image_path, recognizer, camera_id, location, source_label, min_confidence):
-    """Recognize one frame, returning observations worth sending."""
+    """Recognize one frame, returning (observations, dropped_count).
+
+    Reads with a missing, unparseable, or below-threshold score are
+    counted as dropped and never returned. The caller applies multi-read
+    agreement before sending anything upstream.
+    """
     out = []
+    dropped = 0
     for plate, confidence in recognizer(image_path):
-        if confidence < min_confidence:
+        if confidence is None or confidence < min_confidence:
+            dropped += 1
             continue
         out.append({
             "plate": plate,
@@ -274,7 +291,7 @@ def observe(image_path, recognizer, camera_id, location, source_label, min_confi
             "location": location,
             "source_id": source_label,
         })
-    return out
+    return out, dropped
 
 
 def main():
@@ -287,8 +304,16 @@ def main():
     parser.add_argument("--source-label", default="justikey-edge-agent")
     parser.add_argument("--recognizer", choices=("stub", "command"), default="stub")
     parser.add_argument("--command", help="recognizer CLI; may contain {image}")
-    parser.add_argument("--min-confidence", type=float, default=0.5,
-                        help="discard reads below this confidence")
+    parser.add_argument("--min-confidence", type=float, default=None,
+                        help="discard reads below this confidence "
+                             f"(default {certainty.DEFAULT_MIN_CONFIDENCE}, "
+                             f"floor {certainty.MIN_CONFIDENCE_FLOOR} unless "
+                             f"{certainty.LAB_OVERRIDE_ENV}=1)")
+    parser.add_argument("--min-agreement", type=int, default=None,
+                        help="same plate on this many consecutive high-certainty "
+                             f"frames before sending (default {certainty.DEFAULT_AGREEMENT_READS}, "
+                             f"floor {certainty.AGREEMENT_READS_FLOOR} unless "
+                             f"{certainty.LAB_OVERRIDE_ENV}=1)")
     parser.add_argument("--buffer", default="edge_buffer.jsonl")
     parser.add_argument("--state", default="edge_processed.json",
                         help="record of frames already recognized, so a restart "
@@ -300,6 +325,12 @@ def main():
                         help="delete each frame once recognized (recommended: the "
                              "image is more sensitive than the plate read)")
     args = parser.parse_args()
+    try:
+        min_confidence = certainty.resolve_threshold(args.min_confidence)
+        min_agreement = certainty.resolve_agreement(args.min_agreement)
+    except certainty.PolicyConfigError as exc:
+        parser.error(str(exc))
+    tracker = certainty.AgreementTracker(min_agreement)
 
     if args.recognizer == "command":
         if not args.command:
@@ -325,10 +356,24 @@ def main():
                 if path in processed:
                     continue
                 new_frames += 1
-                for obs in observe(path, recognizer, args.camera_id, args.location,
-                                   args.source_label, args.min_confidence):
+                candidates, dropped = observe(
+                    path, recognizer, args.camera_id, args.location,
+                    args.source_label, min_confidence)
+                if dropped:
+                    print(f"  dropped {dropped} low-certainty read(s) from {name} "
+                          "(no plate stored)")
+                if not candidates:
+                    tracker.reset(args.camera_id)
+                for obs in candidates:
+                    agreed = tracker.observe(args.camera_id, obs["plate"])
+                    if agreed is None:
+                        print(f"  holding a high-certainty read from {name} "
+                              f"until {min_agreement} agreeing frames")
+                        continue
+                    obs["agreement_count"] = agreed
                     buffer.add(obs)
-                    print(f"  read {obs['plate']} ({obs['confidence']}) from {name}")
+                    print(f"  read {obs['plate']} ({obs['confidence']}, "
+                          f"{agreed}-frame agreement) from {name}")
                 # Mark processed before any deletion, so a crash between the
                 # two re-reads at most one frame rather than losing track.
                 processed.add(path)

@@ -81,11 +81,10 @@ class TestProvenance(unittest.TestCase):
     def test_authenticated_source_is_recorded_separately_from_the_claim(self):
         """A payload's self-declared feed name must not become provenance."""
         event_id = models.insert_event(
-            self.conn, "ABC123", "2026-08-31T12:00:00Z", "CAM-1", 0.9, "Gate",
+            self.conn, "ABC123", "2026-08-31T12:00:00Z", "CAM-1", 0.99, "Gate",
             source_id="i-am-somebody-else",       # the claim
             source_ref=self.source_id,            # the proof
-            adapter="justikey",
-        )
+            adapter="justikey", agreement_count=3)
         row = self.conn.execute("SELECT * FROM lpr_events WHERE id=?", (event_id,)).fetchone()
         self.assertEqual(row["source_id"], "i-am-somebody-else")
         self.assertEqual(row["source_ref"], self.source_id)
@@ -94,7 +93,7 @@ class TestProvenance(unittest.TestCase):
     def test_observation_counts_attribute_to_the_authenticated_source(self):
         for _ in range(3):
             models.insert_event(self.conn, "ABC123", "2026-08-31T12:00:00Z", "CAM-1",
-                                0.9, "Gate", "claimed", source_ref=self.source_id)
+                                0.99, "Gate", "claimed", source_ref=self.source_id, agreement_count=3)
         row = next(r for r in models.list_sources(self.conn) if r["id"] == self.source_id)
         self.assertEqual(row["observation_count"], 3)
 

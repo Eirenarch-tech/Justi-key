@@ -57,9 +57,21 @@ def cmd_register(conn, args):
     if args.adapter not in adapters.available():
         print(f"Unknown adapter {args.adapter!r}. Available: {', '.join(adapters.available())}")
         sys.exit(2)
-    source_id = models.create_source(conn, args.source_key, args.display_name,
-                                     adapter=args.adapter, operator=args.operator,
-                                     auth_mode=args.auth_mode)
+    try:
+        source_id = models.create_source(
+            conn, args.source_key, args.display_name,
+            adapter=args.adapter, operator=args.operator,
+            auth_mode=args.auth_mode,
+            confidence_field=getattr(args, "confidence_field", None),
+            confidence_scale=getattr(args, "confidence_scale", None),
+            min_confidence=getattr(args, "min_confidence", None),
+            min_agreement_reads=getattr(args, "min_agreement", None))
+    except Exception as exc:
+        from justikey import confidence as certainty
+        if isinstance(exc, certainty.PolicyConfigError):
+            print(exc)
+            sys.exit(2)
+        raise
     key = models.issue_source_credential(conn, source_id, "initial")
     audit.append_event(conn, "source_registered", args.actor, {
         "source_key": args.source_key, "adapter": args.adapter,
@@ -141,6 +153,35 @@ def cmd_reactivate(conn, args):
         print("  It has no usable key; run 'issue-key' before it can send.")
 
 
+
+def cmd_configure(conn, args):
+    """Set per-source confidence field, scale, threshold, and agreement."""
+    from justikey import confidence as certainty
+    source = _resolve(conn, args.source_key)
+    try:
+        models.update_source_confidence_policy(
+            conn, source["id"],
+            confidence_field=args.confidence_field,
+            confidence_scale=args.confidence_scale,
+            min_confidence=args.min_confidence,
+            min_agreement_reads=args.min_agreement)
+    except certainty.PolicyConfigError as exc:
+        print(exc)
+        sys.exit(2)
+    audit.append_event(conn, "source_confidence_policy", args.actor, {
+        "source_key": args.source_key,
+        "confidence_field": args.confidence_field,
+        "confidence_scale": args.confidence_scale,
+        "min_confidence": args.min_confidence,
+        "min_agreement_reads": args.min_agreement,
+    })
+    print(f"Updated confidence policy for '{args.source_key}'.")
+    print(f"  field={args.confidence_field or '(auto)'} scale={args.confidence_scale or 'unit'} "
+          f"min_confidence={args.min_confidence or '(default)'} "
+          f"min_agreement={args.min_agreement or '(default)'}")
+    print("  Values below the global floor require JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Manage JustiKey sensor sources")
     parser.add_argument("--db", default=config.DB_PATH)
@@ -160,7 +201,23 @@ def main():
                    dest="auth_mode",
                    help="bearer sends the key each request; hmac signs instead "
                         "(recommended: adds replay protection)")
+    p.add_argument("--confidence-field", help="payload field that holds the vendor score")
+    p.add_argument("--confidence-scale", choices=("unit", "percent"),
+                   help="unit is 0-1; percent is 0-100")
+    p.add_argument("--min-confidence", type=float,
+                   help="per-source threshold; cannot go below the floor without "
+                        "JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1")
+    p.add_argument("--min-agreement", type=int,
+                   help="required agreeing reads; floor 2 without the lab override")
     p.set_defaults(fn=cmd_register)
+
+    p = sub.add_parser("configure", help="set a source's confidence field, scale, and thresholds")
+    p.add_argument("source_key")
+    p.add_argument("--confidence-field")
+    p.add_argument("--confidence-scale", choices=("unit", "percent"))
+    p.add_argument("--min-confidence", type=float)
+    p.add_argument("--min-agreement", type=int)
+    p.set_defaults(fn=cmd_configure)
 
     for name, fn, helptext in (
         ("issue-key", cmd_issue_key, "issue an additional key for a source"),

@@ -43,7 +43,7 @@ now = timeutil.now()
 for i in range(12):
     models.insert_event(conn, "ABC%%03d" %% i,
                         timeutil.to_canonical(now - timedelta(hours=i + 1)),
-                        "CAM-1", 0.9, "Depot %%d" %% i, "claimed", source_ref=src)
+                        "CAM-1", 0.99, "Depot %%d" %% i, "claimed", source_ref=src, agreement_count=3)
 print(secret)
 conn.close()
 ''' % (ROOT,)
@@ -355,7 +355,7 @@ class TestTheWholeCeremonyRemote(CeremonyTest):
 
             # And new observations still land and open.
             models.insert_event(conn, "NEW123", timeutil.to_canonical(now - timedelta(minutes=5)),
-                                "CAM-1", 0.99, "New Depot", "claimed")
+                                "CAM-1", 0.99, "New Depot", "claimed", agreement_count=3)
             new_id = models.create_authorization(
                 conn, "CASE-10", "Warrant 10", "Investigation", "NEW123",
                 timeutil.to_canonical(now - timedelta(days=1)),

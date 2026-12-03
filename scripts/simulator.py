@@ -36,9 +36,10 @@ def build_observation(forced_plate=None):
         "plate": plate,
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "camera_id": CAMERAS[idx],
-        "confidence": round(random.uniform(0.82, 0.99), 3),
+        "confidence": round(random.uniform(0.98, 0.99), 3),
         "location": LOCATIONS[idx],
         "source_id": "simulator-1",
+        "agreement_count": 3,
     }
 
 

@@ -167,11 +167,16 @@ def build_observations(now):
     data = json.load(open(SAMPLE))
     obs = []
     for o in data["observations"]:
-        obs.append({
+        item = {
             "plate": o["plate"], "camera_id": o["camera_id"], "location": o["location"],
-            "confidence": o["confidence"], "source_id": "demo-sample",
+            "source_id": "demo-sample",
             "captured_at": (now - timedelta(minutes=o["minutes_ago"])).isoformat(),
-        })
+        }
+        if "confidence" in o:
+            item["confidence"] = o["confidence"]
+        if "agreement_count" in o:
+            item["agreement_count"] = o["agreement_count"]
+        obs.append(item)
     return data["target_plate"], obs
 
 
@@ -263,7 +268,11 @@ def story(args):
                               headers={"Content-Type": "application/json", "X-API-Key": api_key})
         with request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read())
-        ok(f"sample feed: {len(sample)} synthetic observations ingested -> {json.dumps(resp)[:120]}")
+        accepted, discarded = resp.get("accepted", 0), resp.get("discarded_low_certainty", 0)
+        ok(f"sample feed: {accepted} ingested, {discarded} discarded as low-certainty "
+           f"(no plate stored) -> {json.dumps(resp)[:160]}")
+        expect(accepted >= 4 and discarded >= 1,
+               f"expected kept demo reads plus discarded low-certainty rows, got {resp}")
         say(f"  {DIM}running the camera simulator for some live background traffic...{RESET}")
         rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key=" + api_key,
                          "--count", "8", "--interval", "0.05"], env)
@@ -290,7 +299,7 @@ def story(args):
         plates = sorted({o["plate"] for o in sample})
         leaked = [p for p in plates if p.encode() in raw]
         expect(not leaked, f"plaintext plates found on disk: {leaked}")
-        ok(f"scanned the raw database file: 0 of {len(plates)} plates appear in it")
+        ok(f"scanned the raw database file: 0 of {len(plates)} sample plates appear in it")
         note("The web app can write these records. In this laptop demo (local mode)")
         note("the same process can also open them; the split only holds with a")
         note("separate disclosure service. Opening still needs a signed approval from")
@@ -345,8 +354,20 @@ def story(args):
         rows = re.findall(r"<tr>\s*<td>[^<]*</td>\s*<td>(\w+)</td>", res)
         expect(rows and all(p == target for p in rows), "scoped search returned wrong rows")
         ok(f"officer1 searches {target}: {len(rows)} records disclosed, all for that plate")
+        expect("Unverified" in res, "disclosed matches should start as unverified")
+        expect("does not decide guilt" in res.lower() or "does not decide guilt" in text_of(res).lower(),
+               "disclosure should say the system does not decide guilt")
         for ts, cam in re.findall(r"<td>(\d{4}-[^<]*)</td>\s*<td>\w+</td>\s*<td>([A-Z-]+)</td>", res):
             note(f"    {ts}  {cam}")
+        event_ids = re.findall(r'name="event_id" value="(\d+)"', res)
+        expect(event_ids, "disclosed rows should offer visual confirmation")
+        csrf = officer.csrf(res)
+        for eid in event_ids:
+            status, confirmed, _ = officer.post("/search/confirm", {
+                "csrf_token": csrf, "authorization_id": opt, "event_id": eid})
+            expect(status == 200, f"visual confirmation failed for event {eid}: HTTP {status}")
+        ok(f"officer1 records a visual confirmation for {len(event_ids)} unverified match(es); "
+           "that is not a finding of guilt")
 
         _, sform, _ = officer.get("/search")
         _, res2, _ = officer.post("/search", dict({"csrf_token": officer.csrf(sform),

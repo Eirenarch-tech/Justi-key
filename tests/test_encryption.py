@@ -49,8 +49,8 @@ class EncryptedDatabaseTest(V1ModeMixin, unittest.TestCase):
 
     def add(self, plate="SECRET99", location="Elm Street Depot",
             captured="2026-08-31T12:00:00Z", camera="CAM-1"):
-        return models.insert_event(self.conn, plate, captured, camera, 0.95, location,
-                                   "claimed", source_ref=self.source)
+        return models.insert_event(self.conn, plate, captured, camera, 0.99, location,
+                                   "claimed", source_ref=self.source, agreement_count=3)
 
 
 class TestPlaintextIsAbsentFromDisk(EncryptedDatabaseTest):
@@ -197,8 +197,8 @@ class TestPlaintextMigration(V1ModeMixin, unittest.TestCase):
         db.init_db(self.path)
         conn = db.get_connection(self.path)
         src = models.create_source(conn, "cam", "Cam")
-        models.insert_event(conn, "LEGACY01", "2026-08-31T12:00:00Z", "CAM-1", 0.9,
-                            "Old Yard", "x", source_ref=src)
+        models.insert_event(conn, "LEGACY01", "2026-08-31T12:00:00Z", "CAM-1", 0.99,
+                            "Old Yard", "x", source_ref=src, agreement_count=3)
         conn.close()
         os.environ["JUSTIKEY_ENCRYPT_AT_REST"] = "1"
         importlib.reload(config)

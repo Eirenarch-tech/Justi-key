@@ -3,7 +3,7 @@ import hashlib
 import hmac
 from datetime import timedelta
 
-from . import config, crypto_store, crypto_utils, timeutil
+from . import config, confidence as certainty, crypto_store, crypto_utils, timeutil
 
 
 # ---------------------------------------------------------------------------
@@ -186,14 +186,20 @@ def scope_token(conn, plate):
 
 
 def insert_event(conn, plate, captured_at, camera_id, confidence, location, source_id,
-                 source_ref=None, adapter=None):
+                 source_ref=None, adapter=None, agreement_count=None, source=None):
     """Store an observation, encrypting the protected fields when enabled.
 
     `source_id` is the vendor's own label for the feed -- a claim carried in
     the payload. `source_ref` is the registered source that actually proved
     its identity with a credential. Only the latter is trustworthy, and it is
     what provenance and audit attribution use.
+
+    Low-certainty reads are refused here, so they are never sealed or
+    indexed even if a caller skipped the ingest filter.
     """
+    if source is None and source_ref is not None:
+        source = get_source(conn, source_ref)
+    verdict = certainty.check_for_storage(confidence, agreement_count, source)
     captured_at = timeutil.parse(captured_at)
     sealer = sealer_for(conn)
     if sealer is not None:
@@ -206,11 +212,11 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
             "INSERT INTO lpr_events (plate, captured_at, camera_id, confidence, location, "
             "source_id, source_ref, adapter, plate_index, record_ct, wrapped_key, "
             "ephemeral_pub, record_uid, seal_version, seal_kem, recipient_key_id, "
-            "ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            ("", captured_at, camera_id, confidence, None, source_id, source_ref, adapter,
+            "ingested_at, agreement_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("", captured_at, camera_id, verdict["score"], None, source_id, source_ref, adapter,
              index, env["record_ct"], env["wrapped_key"], env["ephemeral_pub"],
              env["record_uid"], env["seal_version"], env.get("seal_kem"),
-             env["recipient_key_id"], timeutil.now_iso()))
+             env["recipient_key_id"], timeutil.now_iso(), verdict["agreement"]))
         return cur.lastrowid
 
     cipher = cipher_for(conn)
@@ -229,10 +235,11 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
 
     cur = conn.execute(
         "INSERT INTO lpr_events (plate, captured_at, camera_id, confidence, location, "
-        "source_id, source_ref, adapter, plate_index, plate_ct, location_ct, ingested_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        (stored_plate, captured_at, camera_id, confidence, stored_location, source_id,
-         source_ref, adapter, plate_index, plate_ct, location_ct, timeutil.now_iso()),
+        "source_id, source_ref, adapter, plate_index, plate_ct, location_ct, ingested_at, "
+        "agreement_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (stored_plate, captured_at, camera_id, verdict["score"], stored_location, source_id,
+         source_ref, adapter, plate_index, plate_ct, location_ct, timeutil.now_iso(),
+         verdict["agreement"]),
     )
     return cur.lastrowid
 
@@ -278,6 +285,117 @@ def search_events(conn, plate, start, end, plate_index=None):
 
 def count_events(conn):
     return conn.execute("SELECT COUNT(*) c FROM lpr_events").fetchone()["c"]
+
+
+def record_low_certainty_rejects(conn, source_ref, reason_counts):
+    """Add to the per-source low-certainty counters. No plate content."""
+    for reason, n in reason_counts.items():
+        if not n:
+            continue
+        conn.execute(
+            "INSERT INTO ingest_reject_counts (source_ref, reason, count) VALUES (?,?,?) "
+            "ON CONFLICT(source_ref, reason) DO UPDATE SET count = count + excluded.count",
+            (source_ref, reason, n))
+
+
+def count_low_certainty_rejects(conn, source_ref=None):
+    if source_ref is None:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(count), 0) c FROM ingest_reject_counts").fetchone()
+    else:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(count), 0) c FROM ingest_reject_counts WHERE source_ref=?",
+            (source_ref,)).fetchone()
+    return row["c"]
+
+
+def low_certainty_rejects_by_source(conn):
+    return conn.execute(
+        "SELECT s.source_key, r.reason, r.count "
+        "FROM ingest_reject_counts r JOIN sources s ON s.id = r.source_ref "
+        "ORDER BY s.source_key, r.reason"
+    ).fetchall()
+
+
+def accept_observations(conn, source, batch):
+    """Filter a batch at ingest: store only high-certainty agreed reads.
+
+    Returns (accepted_ids, malformed, discarded_reason_counts). Discarded
+    observations are counted only; no plate is stored, sealed, indexed, or
+    written to the audit details.
+    """
+    from collections import Counter
+    from . import adapters
+
+    accepted, malformed = [], []
+    discarded = Counter()
+    for index, item in enumerate(batch):
+        if not isinstance(item, dict):
+            malformed.append({"index": index, "error": "payload must be a JSON object"})
+            continue
+        try:
+            obs = adapters.normalize(source["adapter"], item)
+        except adapters.AdapterError as exc:
+            message = str(exc)
+            if "confidence" in message.lower():
+                discarded[certainty.REASON_UNPARSEABLE] += 1
+                continue
+            malformed.append({"index": index, "error": message})
+            continue
+        if certainty._get(source, "confidence_field"):
+            verdict = certainty.evaluate(item, source)
+        else:
+            verdict = certainty.evaluate(
+                item, source, confidence=obs.get("confidence"),
+                agreement_count=(item.get("agreement_count")
+                                 if item.get("agreement_count") is not None
+                                 else item.get("confirmed_reads")))
+        if not verdict["accepted"]:
+            discarded[verdict["reason"]] += 1
+            continue
+        event_id = insert_event(
+            conn, obs["plate"], obs["captured_at"], obs["camera_id"], verdict["score"],
+            obs["location"], obs["source_label"],
+            source_ref=source["id"], adapter=source["adapter"],
+            agreement_count=verdict["agreement"], source=source,
+        )
+        accepted.append(event_id)
+    if discarded:
+        record_low_certainty_rejects(conn, source["id"], discarded)
+    return accepted, malformed, dict(discarded)
+
+
+def confirm_visual_review(conn, authorization_id, event_id, user_id):
+    """Record that a person visually reviewed a disclosed match.
+
+    This is an attestation that someone looked at the read, not a finding
+    of guilt or identity. Returns True if this was the first confirmation.
+    """
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO disclosure_confirmations "
+        "(authorization_id, event_id, confirmed_by, confirmed_at) VALUES (?,?,?,?)",
+        (authorization_id, event_id, user_id, timeutil.now_iso()))
+    return cur.rowcount == 1
+
+
+def confirmation_map(conn, authorization_id):
+    rows = conn.execute(
+        "SELECT event_id, confirmed_by, confirmed_at FROM disclosure_confirmations "
+        "WHERE authorization_id=?", (authorization_id,)).fetchall()
+    return {r["event_id"]: dict(r) for r in rows}
+
+
+def event_in_authorization_scope(conn, event_id, auth_row):
+    """Whether this stored observation is inside an authorization's plate and window."""
+    event = conn.execute("SELECT * FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    if event is None:
+        return False
+    if event["captured_at"] < auth_row["window_start"] or event["captured_at"] > auth_row["window_end"]:
+        return False
+    target = (auth_row["target_plate"] or "").strip().upper()
+    if event["plate_index"]:
+        return event["plate_index"] == scope_token(conn, target)
+    return (event["plate"] or "").upper() == target
 
 
 # ---------------------------------------------------------------------------
@@ -528,13 +646,39 @@ def count_audit_entries(conn):
 # ---------------------------------------------------------------------------
 
 def create_source(conn, source_key, display_name, adapter="justikey", operator=None,
-                  auth_mode="bearer"):
+                  auth_mode="bearer", confidence_field=None, confidence_scale=None,
+                  min_confidence=None, min_agreement_reads=None):
+    if confidence_scale or min_confidence is not None or min_agreement_reads is not None             or confidence_field:
+        certainty.policy_for_source({
+            "confidence_field": confidence_field,
+            "confidence_scale": confidence_scale,
+            "min_confidence": min_confidence,
+            "min_agreement_reads": min_agreement_reads,
+        })
     cur = conn.execute(
         "INSERT INTO sources (source_key, display_name, adapter, operator, auth_mode, "
-        "status, created_at) VALUES (?,?,?,?,?, 'active', ?)",
-        (source_key, display_name, adapter, operator, auth_mode, timeutil.now_iso()),
+        "status, created_at, confidence_field, confidence_scale, min_confidence, "
+        "min_agreement_reads) VALUES (?,?,?,?,?, 'active', ?,?,?,?,?)",
+        (source_key, display_name, adapter, operator, auth_mode, timeutil.now_iso(),
+         confidence_field, confidence_scale, min_confidence, min_agreement_reads),
     )
     return cur.lastrowid
+
+
+def update_source_confidence_policy(conn, source_id, confidence_field=None,
+                                    confidence_scale=None, min_confidence=None,
+                                    min_agreement_reads=None):
+    certainty.policy_for_source({
+        "confidence_field": confidence_field,
+        "confidence_scale": confidence_scale,
+        "min_confidence": min_confidence,
+        "min_agreement_reads": min_agreement_reads,
+    })
+    conn.execute(
+        "UPDATE sources SET confidence_field=?, confidence_scale=?, min_confidence=?, "
+        "min_agreement_reads=? WHERE id=?",
+        (confidence_field, confidence_scale, min_confidence, min_agreement_reads, source_id),
+    )
 
 
 def get_source(conn, source_id):

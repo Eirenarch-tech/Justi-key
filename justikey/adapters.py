@@ -86,9 +86,14 @@ def _text(value, limit=MAX_FIELD_LEN, default=None):
     return text[:limit] if text else default
 
 
-def _confidence(value, default=0.9):
-    """Accept 0.0-1.0 or a 0-100 percentage; reject anything else."""
-    if value is None:
+def _confidence(value, default=None):
+    """Accept 0.0-1.0 or a 0-100 percentage.
+
+    A missing value is returned as None, not defaulted to a high score:
+    missing or unparseable confidence is treated as low certainty and
+    dropped at ingest. Out-of-range or non-numeric values still raise.
+    """
+    if value is None or value == "":
         return default
     try:
         number = float(value)

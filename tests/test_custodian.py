@@ -77,7 +77,7 @@ class CustodianTest(unittest.TestCase):
         self.now = timeutil.now()
         self.record_id = models.insert_event(
             self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(hours=1)),
-            "CAM-1", 0.95, LOCATION, "claimed", source_ref=self.source)
+            "CAM-1", 0.99, LOCATION, "claimed", source_ref=self.source, agreement_count=3)
         self.auth_id = self.authorize()
 
     def _restore_config(self):
@@ -211,7 +211,7 @@ class TestTheArchiveWalkingOracle(CustodianTest):
         """The heart of it: an approval for one plate must not walk the table."""
         other_id = models.insert_event(
             self.conn, "OTHER11", timeutil.to_canonical(self.now - timedelta(hours=2)),
-            "CAM-2", 0.9, "Dock Road", "claimed", source_ref=self.source)
+            "CAM-2", 0.99, "Dock Road", "claimed", source_ref=self.source, agreement_count=3)
         other = self.envelope(other_id)
         with self.assertRaises(custodian.CustodianError) as caught:
             self.open_it(envelope=other, identity=self.identity(other))
@@ -220,7 +220,7 @@ class TestTheArchiveWalkingOracle(CustodianTest):
     def test_a_record_outside_the_window_is_refused(self):
         old_id = models.insert_event(
             self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(days=400)),
-            "CAM-1", 0.9, "Long ago", "claimed", source_ref=self.source)
+            "CAM-1", 0.99, "Long ago", "claimed", source_ref=self.source, agreement_count=3)
         old = self.envelope(old_id)
         with self.assertRaises(custodian.CustodianError) as caught:
             self.open_it(envelope=old, identity=self.identity(old))
@@ -230,7 +230,7 @@ class TestTheArchiveWalkingOracle(CustodianTest):
         """Supplying another record's identity alongside this envelope."""
         other_id = models.insert_event(
             self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(hours=3)),
-            "CAM-3", 0.9, "Sidings", "claimed", source_ref=self.source)
+            "CAM-3", 0.99, "Sidings", "claimed", source_ref=self.source, agreement_count=3)
         with self.assertRaises(custodian.CustodianError) as caught:
             self.open_it(envelope=self.envelope(),
                          identity=self.identity(self.envelope(other_id)))
@@ -465,7 +465,7 @@ class TestSuiteAndKeyBinding(CustodianTest):
         self.conn._sealer_loaded = False
         new_id = models.insert_event(
             self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(minutes=30)),
-            "CAM-9", 0.99, "After rotation", "claimed", source_ref=self.source)
+            "CAM-9", 0.99, "After rotation", "claimed", source_ref=self.source, agreement_count=3)
 
         self.assertNotEqual(self.envelope(new_id)["recipient_key_id"],
                             self.envelope(self.record_id)["recipient_key_id"])

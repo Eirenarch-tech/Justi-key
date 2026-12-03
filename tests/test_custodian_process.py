@@ -96,8 +96,8 @@ class CustodianProcessTest(unittest.TestCase):
             self.record_ids[plate] = models.insert_event(
                 self.conn, plate,
                 timeutil.to_canonical(self.now - timedelta(hours=offset + 1)),
-                "CAM-1", 0.95, LOCATION if plate == PLATE else f"Depot {offset}",
-                "claimed", source_ref=self.source)
+                "CAM-1", 0.99, LOCATION if plate == PLATE else f"Depot {offset}",
+                "claimed", source_ref=self.source, agreement_count=3)
         self.auth_id = self.authorize()
 
         # Registries, as the custodian will hold them.
