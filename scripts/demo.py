@@ -265,7 +265,7 @@ def story(args):
             resp = json.loads(r.read())
         ok(f"sample feed: {len(sample)} synthetic observations ingested -> {json.dumps(resp)[:120]}")
         say(f"  {DIM}running the camera simulator for some live background traffic...{RESET}")
-        rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key", api_key,
+        rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key=" + api_key,
                          "--count", "8", "--interval", "0.05"], env)
         expect(rc == 0, "simulator failed")
         conn = db.get_connection()
