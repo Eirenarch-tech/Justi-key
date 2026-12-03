@@ -1,4 +1,10 @@
-# Deployment runbook: JustiKey custodian on AWS Nitro Enclaves
+# Lab notes: JustiKey custodian on AWS Nitro Enclaves
+
+> **Laboratory notes, not a production deployment guide.** Justi-key is a
+> laboratory prototype. This document records how the custodian was
+> exercised against AWS Nitro Enclaves in a lab setting. It is not a claim
+> that Justi-key is production-ready, certified, or safe to run with real
+> plate data.
 
 The custodian holds the only key that opens the archive. This runbook is how
 that key comes to exist somewhere no operator, no administrator and no
