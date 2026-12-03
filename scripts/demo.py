@@ -412,6 +412,13 @@ def story(args):
             take_screenshots(args.screenshots, base, target, auth_id, opt,
                              {"officer1": officer_cookies, "supervisor1": sup_cookies, "auditor1": aud_cookies})
 
+        # the header's Logout button must work (it is a CSRF-protected POST)
+        _, dash, _ = sup.get("/dashboard")
+        _, _, url = sup.post("/logout", {"csrf_token": sup.csrf(dash)})
+        _, _, after = sup.get("/dashboard")
+        expect(url.endswith("/login") and after.endswith("/login"), f"logout failed ({url}, {after})")
+        ok("supervisor1 clicks Logout: signed out, and the dashboard asks for a login again")
+
         if args.no_serve:
             return 0
         say(f"\n{BOLD}The web UI is still running -- explore it:{RESET}  {base}/login")

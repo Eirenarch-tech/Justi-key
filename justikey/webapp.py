@@ -123,11 +123,11 @@ class Handler(BaseHTTPRequestHandler):
                     except HttpError as e:
                         self._send_html(
                             e.code,
-                            templates.layout(str(e.code), "", user=self.current_user, error=e.message),
+                            templates.layout(str(e.code), "", user=self.current_user, csrf_token=self._csrf_for_nav(), error=e.message),
                         )
                     return
             self._send_html(
-                404, templates.layout("Not Found", "", user=self.current_user, error="404 Not Found")
+                404, templates.layout("Not Found", "", user=self.current_user, csrf_token=self._csrf_for_nav(), error="404 Not Found")
             )
         except Exception:
             # Log the detail server-side; show the client nothing but a
@@ -205,6 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         return json.loads(self.body.decode("utf-8"))
 
+    def _csrf_for_nav(self):
+        row = getattr(self, "session_row", None)
+        try:
+            return row["csrf_token"] if row else None
+        except (KeyError, IndexError, TypeError):
+            return None
+
     def _check_csrf(self, form, session_row=None):
         session_row = session_row or self.session_row
         if not session_row:
@@ -258,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _page(self, title, body, error=None, flash=None):
-        return templates.layout(title, body, user=self.current_user, error=error, flash=flash)
+        return templates.layout(title, body, user=self.current_user, csrf_token=self._csrf_for_nav(), error=error, flash=flash)
 
 
 # ===========================================================================

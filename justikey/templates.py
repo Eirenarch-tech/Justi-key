@@ -71,7 +71,7 @@ def escape(value):
     return _html.escape("" if value is None else str(value), quote=True)
 
 
-def _nav_for(user):
+def _nav_for(user, csrf_token=None):
     """Build the navigation and identity block for the signed-in user."""
     if not user:
         return '<a href="/login">Login</a>', ""
@@ -91,13 +91,14 @@ def _nav_for(user):
         f'<span class="user">{escape(user["username"])} '
         f'<span class="rolebadge">{escape(user["role"])}</span></span>'
         '<form method="post" action="/logout" class="inline">'
+        + (csrf_field(csrf_token) if csrf_token else '') +
         '<button type="submit" class="linklike">Logout</button></form>'
     )
     return " ".join(links), identity
 
 
-def layout(title, body, user=None, flash=None, error=None):
-    nav_html, user_html = _nav_for(user)
+def layout(title, body, user=None, flash=None, error=None, csrf_token=None):
+    nav_html, user_html = _nav_for(user, csrf_token)
 
     if error:
         banner = f'<div class="error">{escape(error)}</div>'
