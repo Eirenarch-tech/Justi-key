@@ -76,7 +76,7 @@ ceremonies are not built.
 
 ## Quickstart
 
-Requires Python 3.9+ and `pip install -r requirements.txt`.
+Requires Python 3.10+ and `pip install -r requirements.txt`.
 
 ```bash
 # 1. Start the server (creates demo accounts + a sensor API key on first run)
