@@ -864,9 +864,22 @@ def _disclosure_results_page(h, user, auth_id, events):
     confirmed = models.confirmation_map(h.conn, auth_id)
     csrf = templates.csrf_field(h.session_row["csrf_token"])
     trs = []
+    withheld_rejected = 0
+    shown = 0
     for e in events:
         review = confirmed.get(e["id"])
         status, kind = _review_status_for(e, review)
+        if kind == "rejected" or models.event_is_rejected(h.conn, e["id"]):
+            # A read a reviewer marked as a misread is not shown at all: it is
+            # excluded from this result, not merely labelled.
+            withheld_rejected += 1
+            continue
+        shown += 1
+        # Where the vehicle was is the part someone could act on. Until a
+        # reviewer confirms the read, show only what they need to compare it
+        # to the crop: plate, time, confidence.
+        actionable = models.event_is_actionable(h.conn, e["id"]) or kind == "confirmed"
+        hold = '<span class="muted">withheld until confirmed</span>'
         if kind == "unverified":
             action = (
                 '<form method="post" action="/search/crop">'
@@ -891,10 +904,10 @@ def _disclosure_results_page(h, user, auth_id, events):
             "<tr>"
             f"<td>{templates.escape(e['captured_at'][:19])}</td>"
             f"<td>{templates.escape(e['plate'])}</td>"
-            f"<td>{templates.escape(e['camera_id'])}</td>"
+            f"<td>{templates.escape(e['camera_id']) if actionable else hold}</td>"
             f"<td>{conf_s}</td>"
-            f"<td>{templates.escape(e['location'] or '')}</td>"
-            f"<td>{templates.escape(e['source_id'] or '')}</td>"
+            f"<td>{templates.escape(e['location'] or '') if actionable else hold}</td>"
+            f"<td>{templates.escape(e['source_id'] or '') if actionable else hold}</td>"
             f"<td>{status}</td>"
             f"<td>{action}</td>"
             "</tr>"
@@ -907,12 +920,16 @@ def _disclosure_results_page(h, user, auth_id, events):
         "</tr></thead><tbody>" + inner + "</tbody></table>"
     )
     return (
-        f'<div class="card"><h2>Disclosed records ({len(events)})</h2>'
+        f'<div class="card"><h2>Disclosed records ({shown})</h2>'
         '<p class="hint">This disclosure has been recorded in the audit ledger. '
         "Every match is unverified until a person visually confirms the read "
         "against the sealed plate-region crop, when one was stored. "
         "Justi-key does not decide guilt or identity, and no action should be "
-        "taken on an unverified or rejected match.</p>"
+        "taken on an unverified match. Camera, location and source stay "
+        "withheld until a reviewer confirms the plate against the crop. "
+        + (f"{withheld_rejected} read(s) already rejected as misreads are "
+           "excluded from this result. " if withheld_rejected else "") +
+        "</p>"
         f"{table}</div>"
     )
 
@@ -1197,6 +1214,7 @@ def ingest(h):
     so audit attribution here is authenticated rather than self-declared.
     """
     key_id = h.headers.get("X-JustiKey-Key-Id")
+    signed = bool(key_id)    # only a verified signature lets agreement_count be believed
     if key_id:
         # Signed request: the secret never transits, and the nonce plus
         # timestamp make a captured request unreplayable.
@@ -1208,6 +1226,16 @@ def ingest(h):
                                {"reason": reason, "mode": "hmac"})
             h._send_json(401, {"error": f"signed request rejected: {reason}"})
             return
+    elif not config.LAB_ALLOW_UNSIGNED_INGEST:
+        # Unsigned requests are refused by default. A bearer key is replayable
+        # and the body can be edited in flight; a signed request is neither.
+        # One generic reason, so the reply does not say whether a presented
+        # key was otherwise valid.
+        audit.append_event(h.conn, "ingest_denied", "sensor:unsigned",
+                           {"reason": "unsigned request refused", "mode": "none"})
+        h._send_json(401, {"error": "signed requests are required; "
+                                    "see docs/edge-transport.md"})
+        return
     else:
         source = models.authenticate_source(h.conn, h.headers.get(config.INGEST_API_KEY_HEADER))
         if source is None:
@@ -1243,7 +1271,8 @@ def ingest(h):
         return
 
     try:
-        accepted, rejected, discarded = models.accept_observations(h.conn, source, batch)
+        accepted, rejected, discarded = models.accept_observations(
+            h.conn, source, batch, agreement_trusted=signed)
     except certainty.PolicyConfigError as exc:
         h._send_json(500, {"error": str(exc)})
         return
@@ -1291,12 +1320,51 @@ def ingest(h):
 # Server entry point
 # ===========================================================================
 
-def run(host="127.0.0.1", port=8080):
+def make_server(host="127.0.0.1", port=8080, tls_cert=None, tls_key=None, client_ca=None):
+    """Build the HTTP(S) server. TLS is optional here because a reverse proxy
+    often terminates it; plain HTTP is refused by the edge agent for any
+    non-loopback address, so a remote sensor needs TLS somewhere.
+
+    With `client_ca`, clients must present a certificate signed by that CA
+    (mutual TLS). That is an additional layer, not a replacement for signed
+    requests: the certificate says which device is connecting, the signature
+    says the request is fresh and unmodified.
+    """
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"JustiKey listening on http://{host}:{port}")
+    if tls_cert:
+        import ssl
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(tls_cert, tls_key or None)
+        if client_ca:
+            context.load_verify_locations(client_ca)
+            context.verify_mode = ssl.CERT_REQUIRED
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.tls = True
+    else:
+        server.tls = False
+    return server
+
+
+def run(host="127.0.0.1", port=8080, tls_cert=None, tls_key=None, client_ca=None):
+    server = make_server(host, port, tls_cert, tls_key, client_ca)
+    scheme = "https" if server.tls else "http"
+    print(f"JustiKey listening on {scheme}://{host}:{port}")
+    if not server.tls and host not in ("127.0.0.1", "localhost", "::1"):
+        print("  WARNING: serving plain HTTP on a non-loopback address. The edge agent "
+              "refuses http:// to non-local hosts; terminate TLS here (--tls-cert) "
+              "or in a proxy.", file=sys.stderr)
+    purge = None
+    if config.RETENTION_INTERVAL_SECONDS > 0 and config.RETENTION_DAYS > 0:
+        from . import retention
+        purge = retention.PeriodicPurge(config.DB_PATH, config.RETENTION_INTERVAL_SECONDS).start()
+        print(f"  retention: purging observations older than {config.RETENTION_DAYS} days "
+              f"every {config.RETENTION_INTERVAL_SECONDS}s (JUSTIKEY_RETENTION_INTERVAL=0 turns this off)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if purge is not None:
+            purge.stop()
         server.server_close()

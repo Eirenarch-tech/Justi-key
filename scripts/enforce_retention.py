@@ -13,27 +13,57 @@ audit entries -- the record of access outlives the data it describes.
 
     python3 scripts/enforce_retention.py --db justikey.db          # dry run
     python3 scripts/enforce_retention.py --db justikey.db --apply
-    python3 scripts/enforce_retention.py --db justikey.db --days 30 --apply
+    python3 scripts/enforce_retention.py --db justikey.db --days 14 --apply
+    python3 scripts/enforce_retention.py --db justikey.db --apply --loop 3600
 
-Run it from cron. A retention policy nobody executes is not a policy.
+The default is JUSTIKEY_RETENTION_DAYS (30). Run it on a schedule: a
+retention policy nobody executes is not a policy. docs/retention.md has a
+crontab line and a systemd timer. The running server also does this on its
+own every JUSTIKEY_RETENTION_INTERVAL seconds unless that is set to 0.
 """
 import argparse
 import os
 import sys
-from datetime import timedelta
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from justikey import audit, config, db, timeutil  # noqa: E402
+from justikey import config, db, retention  # noqa: E402
+
+
+def run_once(path, days, apply, actor, quiet=False):
+    conn = db.get_connection(path)
+    try:
+        result = retention.purge(conn, days, apply=apply, actor=actor)
+    finally:
+        conn.close()
+    if quiet and not result["deleted"]:
+        return result
+    print(f"Retention: {days} days (cutoff {result['cutoff'][:19]}Z)")
+    print(f"  observations held   : {result['total']}")
+    print(f"  past retention      : {result['expired']}")
+    if not result["expired"]:
+        print("  nothing to delete.")
+    elif not apply:
+        print("\n  Dry run. Re-run with --apply to delete them.")
+    else:
+        print(f"  deleted             : {result['deleted']}")
+        print(f"  remaining           : {result['remaining']}")
+        print("  recorded in the audit ledger.")
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description="Apply the JustiKey retention policy")
     parser.add_argument("--db", default=config.DB_PATH)
     parser.add_argument("--days", type=int, default=config.RETENTION_DAYS,
-                        help="retain observations captured within this many days")
+                        help="retain observations captured within this many days "
+                             f"(default {config.RETENTION_DAYS}, from JUSTIKEY_RETENTION_DAYS)")
     parser.add_argument("--apply", action="store_true",
                         help="actually delete; without this it only reports")
+    parser.add_argument("--loop", type=int, default=0, metavar="SECONDS",
+                        help="keep running, purging every SECONDS (needs --apply). "
+                             "Prefer cron or a systemd timer where you have one.")
     parser.add_argument("--actor", default=os.environ.get("USER", "retention-job"))
     args = parser.parse_args()
 
@@ -43,43 +73,16 @@ def main():
     if not os.path.exists(args.db):
         print(f"Database not found: {args.db}")
         sys.exit(2)
+    if args.loop and not args.apply:
+        parser.error("--loop deletes on a schedule, so it requires --apply")
 
-    cutoff = timeutil.to_canonical(timeutil.now() - timedelta(days=args.days))
-    conn = db.get_connection(args.db)
-    try:
-        expired = conn.execute(
-            "SELECT COUNT(*) c FROM lpr_events WHERE captured_at < ?", (cutoff,)).fetchone()["c"]
-        total = conn.execute("SELECT COUNT(*) c FROM lpr_events").fetchone()["c"]
-        print(f"Retention: {args.days} days (cutoff {cutoff[:19]}Z)")
-        print(f"  observations held   : {total}")
-        print(f"  past retention      : {expired}")
-
-        if not expired:
-            print("  nothing to delete.")
-            return
-        if not args.apply:
-            print("\n  Dry run. Re-run with --apply to delete them.")
-            return
-
-        # Reviews reference the observation. Delete them first so a foreign
-        # key does not keep an expired plate crop on disk. The crop lives on
-        # the event row and is removed with it.
-        conn.execute(
-            "DELETE FROM disclosure_confirmations WHERE event_id IN "
-            "(SELECT id FROM lpr_events WHERE captured_at < ?)", (cutoff,))
-        conn.execute("DELETE FROM lpr_events WHERE captured_at < ?", (cutoff,))
-        remaining = conn.execute("SELECT COUNT(*) c FROM lpr_events").fetchone()["c"]
-        # Audited so a purge is reviewable, and so an unexplained drop in the
-        # event count has a corresponding entry to account for it.
-        audit.append_event(conn, "retention_purge", args.actor, {
-            "retention_days": args.days, "cutoff": cutoff,
-            "deleted": expired, "remaining": remaining,
-        })
-        print(f"  deleted             : {expired}")
-        print(f"  remaining           : {remaining}")
-        print("  recorded in the audit ledger.")
-    finally:
-        conn.close()
+    run_once(args.db, args.days, args.apply, args.actor)
+    while args.loop:
+        try:
+            time.sleep(args.loop)
+        except KeyboardInterrupt:
+            break
+        run_once(args.db, args.days, True, args.actor, quiet=True)
 
 
 if __name__ == "__main__":

@@ -66,11 +66,11 @@ def send(base_url, api_key, observation, timeout=5, key_id=None):
 def main():
     parser = argparse.ArgumentParser(description="JustiKey synthetic ALPR simulator")
     parser.add_argument("--url", default="http://127.0.0.1:8080", help="JustiKey base URL")
-    parser.add_argument("--api-key", required=True, help="Sensor ingest API key (see run_server.py output)")
+    parser.add_argument("--api-key", required=True, help="Sensor signing secret (see run_server.py output); use with --key-id")
     parser.add_argument("--count", type=int, default=20, help="Observations to send (0 = run forever)")
     parser.add_argument("--interval", type=float, default=0.5, help="Seconds between observations")
     parser.add_argument("--plate", help="Force every observation to use this plate")
-    parser.add_argument("--key-id", help="source key; signs requests instead of "
+    parser.add_argument("--key-id", help="source key (required by default: ingest refuses unsigned requests); signs instead of "
                                          "sending the secret (hmac sources)")
     args = parser.parse_args()
 

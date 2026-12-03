@@ -11,6 +11,11 @@ from justikey import crop, db, models, policy, timeutil
 from justikey.crop import CropError, MAX_CROP_HEIGHT, MAX_CROP_WIDTH
 from tests.helpers import approve_signed
 
+def _accept(*args, **kwargs):
+    """Ingest as a verified signing source: its agreement_count is believed."""
+    return models.accept_observations(*args, agreement_trusted=True, **kwargs)
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -97,7 +102,7 @@ class SealedCropLifecycleTest(unittest.TestCase):
         self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
 
     def test_a_low_certainty_read_is_dropped_without_storing_its_crop(self):
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, self.source, [{
                 "plate": "LOW999",
                 "captured_at": timeutil.to_canonical(self.now),
@@ -129,7 +134,7 @@ class SealedCropLifecycleTest(unittest.TestCase):
             "plate_crop": __import__("base64").b64encode(_png(401, 160)).decode("ascii"),
             "plate_crop_type": "image/png",
         }
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, self.source, [bad])
         self.assertEqual(accepted, [])
         self.assertEqual(len(malformed), 1)
@@ -186,6 +191,39 @@ class SealedCropLifecycleTest(unittest.TestCase):
                 self.conn, self.auth_id, self.event_id, self.requester,
                 models.DECISION_CONFIRMED)
 
+    def _render(self):
+        from types import SimpleNamespace
+        from justikey import webapp
+        allowed, reason, events = policy.evaluate_disclosure(
+            self.conn, self.auth_id, "ABC123", self._user())
+        self.assertTrue(allowed, reason)
+        h = SimpleNamespace(conn=self.conn, session_row={"csrf_token": "t"})
+        return webapp._disclosure_results_page(h, None, self.auth_id, events)
+
+    def test_an_unverified_match_withholds_where_the_vehicle_was(self):
+        html = self._render()
+        self.assertIn("ABC123", html)               # needed to compare with the crop
+        self.assertNotIn(">Gate<", html)            # location stays withheld
+        self.assertNotIn(">CAM-1<", html)
+        self.assertIn("withheld until confirmed", html)
+
+    def test_a_confirmed_match_shows_camera_and_location(self):
+        events = policy.evaluate_disclosure(self.conn, self.auth_id, "ABC123", self._user())
+        models.record_visual_review(self.conn, self.auth_id, self.event_id,
+                                    self.requester, models.DECISION_CONFIRMED)
+        html = self._render()
+        self.assertIn(">Gate<", html)
+        self.assertIn(">CAM-1<", html)
+
+    def test_a_rejected_misread_is_excluded_from_results_not_just_labelled(self):
+        policy.evaluate_disclosure(self.conn, self.auth_id, "ABC123", self._user())
+        models.record_visual_review(self.conn, self.auth_id, self.event_id,
+                                    self.requester, models.DECISION_REJECTED)
+        html = self._render()
+        self.assertNotIn("<td>ABC123</td>", html)
+        self.assertNotIn(">Gate<", html)
+        self.assertIn("excluded from this result", html)
+
     def test_a_confirmation_is_actionable_until_a_later_rejection(self):
         policy.evaluate_disclosure(self.conn, self.auth_id, "ABC123", self._user())
         models.record_visual_review(
@@ -239,7 +277,7 @@ class ThirdPartyOptionalCropTest(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_a_third_party_read_may_omit_the_crop(self):
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, self.source, [{
                 "plate": "VND001",
                 "captured_at": timeutil.to_canonical(timeutil.now()),

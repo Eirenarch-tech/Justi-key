@@ -2,7 +2,7 @@
 """Run the JustiKey prototype web application.
 
 On first run (empty database) this creates demonstration accounts and a
-sensor ingest API key, printing them to the console. No third-party
+sensor signing secret, printing them to the console. No third-party
 packages are required.
 """
 import argparse
@@ -19,6 +19,9 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--reset", action="store_true", help="Delete the existing database before starting")
+    parser.add_argument("--tls-cert", help="serve HTTPS with this certificate (PEM)")
+    parser.add_argument("--tls-key", help="private key for --tls-cert (PEM; may be in the same file)")
+    parser.add_argument("--client-ca", help="require client certificates signed by this CA (mutual TLS)")
     args = parser.parse_args()
 
     if args.reset and os.path.exists(config.DB_PATH):
@@ -31,13 +34,18 @@ def main():
         for username, password, role, secret in created:
             print(f"  role={role:10s} username={username:12s} password={password:16s} totp_secret={secret}")
         if api_key:
-            print(f"  sensor ingest API key: {api_key}")
-            print(f"  (source '{seed.DEMO_SOURCE_KEY}'; manage feeds with scripts/manage_sources.py)")
+            print(f"  sensor key id        : {seed.DEMO_SOURCE_KEY}")
+            print(f"  sensor signing secret: {api_key}")
+            print("  (the sensor signs each request with the secret; it is never sent."
+                  " Manage feeds with scripts/manage_sources.py)")
         print("Get a current 2FA code for a demo account with:")
         print("  python scripts/show_totp.py <username>")
         print("========================================================================")
 
-    webapp.run(args.host, args.port)
+    if args.client_ca and not args.tls_cert:
+        parser.error("--client-ca needs --tls-cert")
+    webapp.run(args.host, args.port, tls_cert=args.tls_cert, tls_key=args.tls_key,
+               client_ca=args.client_ca)
 
 
 if __name__ == "__main__":

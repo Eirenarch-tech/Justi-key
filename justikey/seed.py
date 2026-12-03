@@ -32,7 +32,7 @@ def seed(db_path=None):
         if models.get_source_by_key(conn, DEMO_SOURCE_KEY) is None:
             source_id = models.create_source(
                 conn, DEMO_SOURCE_KEY, "Demo simulator feed",
-                adapter="justikey", operator="local-demo")
+                adapter="justikey", operator="local-demo", auth_mode="hmac")
             api_key = models.issue_source_credential(conn, source_id, "initial")
 
         return created, api_key

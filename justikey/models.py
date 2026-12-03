@@ -334,8 +334,16 @@ def low_certainty_rejects_by_source(conn):
     ).fetchall()
 
 
-def accept_observations(conn, source, batch):
+def accept_observations(conn, source, batch, agreement_trusted=False):
     """Filter a batch at ingest: store only high-certainty agreed reads.
+
+    `agreement_trusted` says whether the sender's own `agreement_count` may be
+    believed. The server sees one read at a time and cannot count the frames
+    behind it, so the number is always *sender-asserted*. It is believed only
+    when the caller authenticated the sender with a verified signature (a
+    registered, signing source). Otherwise it is ignored and the read counts
+    as one, which is below the agreement floor, so it is discarded. A bearer
+    key, or a payload anyone could have typed, cannot vouch for itself.
 
     Returns (accepted_ids, malformed, discarded_reason_counts). Discarded
     observations are counted only; no plate is stored, sealed, indexed, or
@@ -359,14 +367,18 @@ def accept_observations(conn, source, batch):
                 continue
             malformed.append({"index": index, "error": message})
             continue
+        if agreement_trusted or certainty.lab_override_enabled():
+            asserted = (item.get("agreement_count") if item.get("agreement_count") is not None
+                        else item.get("confirmed_reads"))
+            if asserted is None:
+                asserted = certainty._payload_agreement(item)
+        else:
+            asserted = 1    # the server cannot verify more than the one read it holds
         if certainty._get(source, "confidence_field"):
-            verdict = certainty.evaluate(item, source)
+            verdict = certainty.evaluate(item, source, agreement_count=asserted)
         else:
             verdict = certainty.evaluate(
-                item, source, confidence=obs.get("confidence"),
-                agreement_count=(item.get("agreement_count")
-                                 if item.get("agreement_count") is not None
-                                 else item.get("confirmed_reads")))
+                item, source, confidence=obs.get("confidence"), agreement_count=asserted)
         if not verdict["accepted"]:
             discarded[verdict["reason"]] += 1
             continue
@@ -465,6 +477,13 @@ def event_is_actionable(conn, event_id):
     row = conn.execute(
         "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
     return row is not None and row["review_status"] == DECISION_CONFIRMED
+
+
+def event_is_rejected(conn, event_id):
+    """True if a reviewer marked this read a misread. Durable and final."""
+    row = conn.execute(
+        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    return row is not None and row["review_status"] == DECISION_REJECTED
 
 
 def event_has_crop(row):

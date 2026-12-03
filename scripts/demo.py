@@ -269,8 +269,13 @@ def story(args):
         now = datetime.now(timezone.utc)
         target, sample = build_observations(now)
         body = json.dumps({"observations": sample}).encode()
+        # The sensor signs every request (HMAC over time, nonce, and body); the
+        # secret never goes on the wire, and unsigned ingest is refused.
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        from _signing import signed_headers
         req = request.Request(base + "/ingest", data=body, method="POST",
-                              headers={"Content-Type": "application/json", "X-API-Key": api_key})
+                              headers=dict({"Content-Type": "application/json"},
+                                           **signed_headers(seed.DEMO_SOURCE_KEY, api_key, body)))
         with request.urlopen(req, timeout=30) as r:
             resp = json.loads(r.read())
         accepted, discarded = resp.get("accepted", 0), resp.get("discarded_low_certainty", 0)
@@ -280,6 +285,7 @@ def story(args):
                f"expected kept demo reads plus discarded low-certainty rows, got {resp}")
         say(f"  {DIM}running the camera simulator for some live background traffic...{RESET}")
         rc, _ = run_cli(["scripts/simulator.py", "--url", base, "--api-key=" + api_key,
+                         "--key-id", seed.DEMO_SOURCE_KEY,
                          "--count", "8", "--interval", "0.05"], env)
         expect(rc == 0, "simulator failed")
         conn = db.get_connection()

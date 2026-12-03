@@ -101,16 +101,45 @@ CUSTODIAN_INGEST_SECRET = os.environ.get("JUSTIKEY_CUSTODIAN_INGEST_SECRET") or 
 # Widest time window an authorization may request. The approver is expected
 # to judge proportionality, but "not unnecessarily broad" should be enforced
 # by software rather than left entirely to policy.
-MAX_WINDOW_DAYS = int(os.environ.get("JUSTIKEY_MAX_WINDOW_DAYS", 90))
+#
+# 14 days (was 90). Retention is 30 days, so a window wider than that cannot
+# contain more data anyway; two weeks covers a typical incident follow-up
+# without letting one approval sweep a whole month of one vehicle's movements.
+# A wider look is possible by raising this deliberately, which is a
+# configuration change a reviewer can see, not a default.
+MAX_WINDOW_DAYS = int(os.environ.get("JUSTIKEY_MAX_WINDOW_DAYS", 14))
 
 # Times one approved authorization may be used before it must be re-approved.
 # 0 disables the cap.
-MAX_DISCLOSURES_PER_AUTHORIZATION = int(os.environ.get("JUSTIKEY_MAX_DISCLOSURES", 25))
+#
+# 5 (was 25). An approval is for one purpose: one disclosure answers it, and a
+# few more cover a retry or a corrected window. Opening a plate crop on the
+# confirmation step does not spend a use. A request that needs more has to go
+# back to the approver, which is the point of the cap.
+MAX_DISCLOSURES_PER_AUTHORIZATION = int(os.environ.get("JUSTIKEY_MAX_DISCLOSURES", 5))
 
-# Observations older than this are purged by scripts/enforce_retention.py.
-# Indefinite retention of location history is itself the harm this system
-# exists to limit. 0 disables automatic purging.
-RETENTION_DAYS = int(os.environ.get("JUSTIKEY_RETENTION_DAYS", 365))
+# Observations older than this are purged by scripts/enforce_retention.py and
+# by the server's periodic purge job. Indefinite retention of location history
+# is itself the harm this system exists to limit. 0 disables purging.
+#
+# 30 days (was 365). Long enough to follow up a reported incident, short
+# enough that the archive is not a year-long location history. Configurable.
+RETENTION_DAYS = int(os.environ.get("JUSTIKEY_RETENTION_DAYS", 30))
+
+# How often the running server checks for expired observations, in seconds.
+# 0 turns the in-app job off (use cron or a systemd timer instead; see
+# docs/retention.md). The job deletes only what retention already says is
+# expired, and records a purge in the audit ledger only when it deleted
+# something, so an idle hourly check does not fill the ledger.
+RETENTION_INTERVAL_SECONDS = int(os.environ.get("JUSTIKEY_RETENTION_INTERVAL", 3600))
+
+# --- Sensor ingest transport -------------------------------------------------
+# Unsigned (bearer) ingest is refused by default. A bearer key sits in every
+# request, so one captured request is a reusable credential and can be replayed
+# or edited in flight. Sensors sign each request instead (HMAC over time,
+# nonce, and body; see scripts/_signing.py). This switch exists only so an old
+# lab sensor can keep working while it is migrated; set it to 1 knowingly.
+LAB_ALLOW_UNSIGNED_INGEST = os.environ.get("JUSTIKEY_LAB_ALLOW_UNSIGNED_INGEST", "0") == "1"
 
 # How far a signed ingest request's timestamp may be from server time. This
 # bounds both the replay window and how long spent nonces must be remembered.
