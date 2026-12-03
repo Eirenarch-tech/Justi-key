@@ -35,6 +35,7 @@ from urllib import error, parse, request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from justikey.crop import render_plate  # noqa: E402
 
 DEMO_DIR = os.path.join(ROOT, "demo_data")
 SAMPLE = os.path.join(ROOT, "scripts", "sample_data", "sample_observations.json")
@@ -176,6 +177,10 @@ def build_observations(now):
             item["confidence"] = o["confidence"]
         if "agreement_count" in o:
             item["agreement_count"] = o["agreement_count"]
+        # A synthetic tight plate-region crop, not a camera still. Stored
+        # only if the read also passes the certainty policy.
+        crop = render_plate(o["plate"])
+        item["plate_crop"] = crop.as_data_url()
         obs.append(item)
     return data["target_plate"], obs
 
@@ -359,15 +364,23 @@ def story(args):
                "disclosure should say the system does not decide guilt")
         for ts, cam in re.findall(r"<td>(\d{4}-[^<]*)</td>\s*<td>\w+</td>\s*<td>([A-Z-]+)</td>", res):
             note(f"    {ts}  {cam}")
-        event_ids = re.findall(r'name="event_id" value="(\d+)"', res)
-        expect(event_ids, "disclosed rows should offer visual confirmation")
+        event_ids = re.findall(
+            r'action="/search/crop"[\s\S]*?name="event_id" value="(\d+)"', res)
+        expect(event_ids, "disclosed rows should offer a plate-crop review")
         csrf = officer.csrf(res)
         for eid in event_ids:
-            status, confirmed, _ = officer.post("/search/confirm", {
+            status, crop_page, _ = officer.post("/search/crop", {
                 "csrf_token": csrf, "authorization_id": opt, "event_id": eid})
+            expect(status == 200, f"opening the plate crop failed for event {eid}: HTTP {status}")
+            expect("data:image/" in crop_page, "plate-region crop was not shown")
+            expect("audit ledger" in crop_page.lower(), "crop view should mention the audit")
+            csrf = officer.csrf(crop_page)
+            status, confirmed, _ = officer.post("/search/confirm", {
+                "csrf_token": csrf, "authorization_id": opt, "event_id": eid,
+                "decision": "confirmed"})
             expect(status == 200, f"visual confirmation failed for event {eid}: HTTP {status}")
-        ok(f"officer1 records a visual confirmation for {len(event_ids)} unverified match(es); "
-           "that is not a finding of guilt")
+        ok(f"officer1 opens the sealed plate-region crop and confirms "
+           f"{len(event_ids)} unverified match(es); that is not a finding of guilt")
 
         _, sform, _ = officer.get("/search")
         _, res2, _ = officer.post("/search", dict({"csrf_token": officer.csrf(sform),

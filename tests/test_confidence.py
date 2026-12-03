@@ -316,3 +316,14 @@ class VisualConfirmationTest(unittest.TestCase):
     def test_confirmation_is_refused_outside_scope(self):
         auth = models.get_authorization(self.conn, self.auth_id)
         self.assertFalse(models.event_in_authorization_scope(self.conn, 99999, auth))
+
+    def test_a_rejected_misread_cannot_later_be_confirmed(self):
+        models.record_visual_review(
+            self.conn, self.auth_id, self.event_id, self.requester,
+            models.DECISION_REJECTED)
+        self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
+        with self.assertRaises(models.ReviewError):
+            models.record_visual_review(
+                self.conn, self.auth_id, self.event_id, self.requester,
+                models.DECISION_CONFIRMED)
+

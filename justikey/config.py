@@ -21,7 +21,10 @@ PBKDF2_ITERATIONS = int(os.environ.get("JUSTIKEY_PBKDF2_ITERATIONS", 200_000))
 SQLITE_BUSY_TIMEOUT_SECONDS = float(os.environ.get("JUSTIKEY_SQLITE_TIMEOUT", 10.0))
 
 # Largest request body accepted, for form posts and sensor observations alike.
-MAX_BODY_BYTES = int(os.environ.get("JUSTIKEY_MAX_BODY_BYTES", 64 * 1024))
+# 256 KiB leaves room for a short batch of tight plate-region crops (each
+# crop is capped at 16 KiB in justikey.crop). A full video frame still will
+# not fit, and must not.
+MAX_BODY_BYTES = int(os.environ.get("JUSTIKEY_MAX_BODY_BYTES", 256 * 1024))
 
 # Most observations one ingest request may carry. Edge devices reconnecting
 # after an outage flush buffered reads in batches.

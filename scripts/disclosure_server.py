@@ -25,6 +25,7 @@ append-only, hash-chained ledger before a response is returned:
     GET  /publickey   the key the application seals against
     POST /index       a scope token for one plate (rate limited, recorded)
     POST /disclose    open the records an approval covers
+    POST /disclose-crop  open one plate-region crop after a disclosure
 
 AUTHORIZATION USAGE
 
@@ -203,7 +204,7 @@ class Handler(servicekit.AuthenticatedHandler, BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/index", "/disclose"):
+        if self.path not in ("/index", "/disclose", "/disclose-crop"):
             self._json(404, {"error": "not found"})
             return
         payload = self._payload()
@@ -212,6 +213,8 @@ class Handler(servicekit.AuthenticatedHandler, BaseHTTPRequestHandler):
 
         if self.path == "/index":
             return self._handle_index(payload)
+        if self.path == "/disclose-crop":
+            return self._handle_disclose_crop(payload)
         return self._handle_disclose(payload)
 
     def _handle_index(self, payload):
@@ -270,6 +273,39 @@ class Handler(servicekit.AuthenticatedHandler, BaseHTTPRequestHandler):
             "presence": (STATE["service"].last_presence or {}).get("custody", "none"),
             "candidates": len(rows), "opened": len(opened)})
         self._json(200, {"opened": opened})
+
+
+    def _handle_disclose_crop(self, payload):
+        row = payload.get("row") or {}
+        statement = payload.get("statement")
+        signature = payload.get("signature")
+        requester = payload.get("requester")
+        if not isinstance(row, dict):
+            self._json(400, {"error": "invalid crop request"})
+            return
+        try:
+            opened = STATE["service"].disclose_crop(
+                row, statement, signature, requester)
+        except disclosure.DisclosureError as exc:
+            record("crop_open_refused", f"requester:{requester}", {
+                "reason": str(exc),
+                "authorization_id": (statement or {}).get("authorization_id")
+                if isinstance(statement, dict) else None,
+                "event_id": row.get("id")})
+            self._json(403, {"error": str(exc)})
+            return
+        except sealing.SealingError as exc:
+            record("crop_open_failed", f"requester:{requester}", {
+                "reason": str(exc), "event_id": row.get("id")})
+            self._json(409, {"error": str(exc)})
+            return
+        # The image bytes are not written to the service ledger.
+        record("crop_opened", f"requester:{requester}", {
+            "authorization_id": (statement or {}).get("authorization_id")
+            if isinstance(statement, dict) else None,
+            "event_id": row.get("id"),
+            "has_crop": bool(opened.get("has_crop"))})
+        self._json(200, {"crop": opened})
 
 
 def get_meta(conn, key):

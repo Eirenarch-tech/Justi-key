@@ -839,6 +839,26 @@ def search_submit(h):
 
 
 
+def _review_status_for(event, review):
+    durable = event.get("review_status")
+    if durable == models.DECISION_REJECTED or (review and review.get("decision") == models.DECISION_REJECTED):
+        when = (review or {}).get("confirmed_at") or event.get("reviewed_at") or ""
+        stamp = (when[:19] + " UTC") if when else ""
+        return (
+            "Rejected as a misread"
+            + (f" at {templates.escape(stamp)}." if stamp else ".")
+            + " This read cannot be used for any action."
+        ), "rejected"
+    if durable == models.DECISION_CONFIRMED or (review and review.get("decision") == models.DECISION_CONFIRMED):
+        when = (review or {}).get("confirmed_at") or event.get("reviewed_at") or ""
+        stamp = templates.escape(when[:19]) if when else ""
+        return (
+            "Visually confirmed at " + stamp +
+            " UTC. This is not a determination of guilt or identity."
+        ), "confirmed"
+    return "Unverified", "unverified"
+
+
 def _disclosure_results_page(h, user, auth_id, events):
     """Render disclosed rows as unverified until a human visually confirms."""
     confirmed = models.confirmation_map(h.conn, auth_id)
@@ -846,22 +866,25 @@ def _disclosure_results_page(h, user, auth_id, events):
     trs = []
     for e in events:
         review = confirmed.get(e["id"])
-        if review:
-            status = (
-                "Visually confirmed at "
-                + templates.escape(review["confirmed_at"][:19])
-                + " UTC. This is not a determination of guilt or identity."
-            )
-            action = ""
-        else:
-            status = "Unverified"
+        status, kind = _review_status_for(e, review)
+        if kind == "unverified":
             action = (
-                '<form method="post" action="/search/confirm">'
+                '<form method="post" action="/search/crop">'
                 + csrf
                 + f'<input type="hidden" name="authorization_id" value="{auth_id}">'
                 + f'<input type="hidden" name="event_id" value="{e["id"]}">'
-                + '<button type="submit">Record visual confirmation</button></form>'
+                + '<button type="submit">Review plate crop</button></form>'
             )
+        elif kind == "confirmed":
+            action = (
+                '<form method="post" action="/search/crop">'
+                + csrf
+                + f'<input type="hidden" name="authorization_id" value="{auth_id}">'
+                + f'<input type="hidden" name="event_id" value="{e["id"]}">'
+                + '<button type="submit">View plate crop</button></form>'
+            )
+        else:
+            action = ""
         conf = e["confidence"]
         conf_s = f"{conf:.2f}" if conf is not None else ""
         trs.append(
@@ -886,16 +909,97 @@ def _disclosure_results_page(h, user, auth_id, events):
     return (
         f'<div class="card"><h2>Disclosed records ({len(events)})</h2>'
         '<p class="hint">This disclosure has been recorded in the audit ledger. '
-        "Every match is unverified until a person visually confirms the read. "
+        "Every match is unverified until a person visually confirms the read "
+        "against the sealed plate-region crop, when one was stored. "
         "Justi-key does not decide guilt or identity, and no action should be "
-        "taken on an unverified match.</p>"
+        "taken on an unverified or rejected match.</p>"
         f"{table}</div>"
     )
 
 
+@route("POST", "/search/crop")
+def search_crop(h):
+    """Unseal and display one plate-region crop on the confirmation step."""
+    user = h._require_login(roles=["requester"])
+    form = h._parse_form()
+    h._check_csrf(form)
+    try:
+        auth_id = int(form.get("authorization_id", ""))
+        event_id = int(form.get("event_id", ""))
+    except ValueError:
+        raise HttpError(400, "Invalid crop request.")
+    allowed, reason, opened = policy.open_plate_crop(h.conn, auth_id, event_id, user)
+    if not allowed:
+        message = policy.DENIAL_MESSAGES.get(reason, "Access denied.")
+        audit.append_event(h.conn, "crop_view_denied", user["username"], {
+            "authorization_id": auth_id, "event_id": event_id, "reason": reason,
+        })
+        body = (
+            f'<div class="card"><h2>Plate crop not opened</h2>'
+            f"<p>{templates.escape(message)}</p>"
+            f'<p><a href="/search">Back to search</a></p></div>'
+        )
+        h._send_html(200, h._page("Plate crop not opened", body, error=message))
+        return
+
+    audit.append_event(h.conn, "crop_viewed", user["username"], {
+        "authorization_id": auth_id, "event_id": event_id,
+        "has_crop": bool(opened and opened.get("has_crop")),
+    })
+    event = h.conn.execute("SELECT * FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    review = models.confirmation_map(h.conn, auth_id).get(event_id)
+    status, kind = _review_status_for(dict(event) if event else {}, review)
+    csrf = templates.csrf_field(h.session_row["csrf_token"])
+    hidden = (
+        f'<input type="hidden" name="authorization_id" value="{auth_id}">'
+        f'<input type="hidden" name="event_id" value="{event_id}">'
+    )
+    if opened and opened.get("has_crop") and opened.get("image_b64"):
+        media = templates.escape(opened.get("media_type") or "image/png")
+        # image_b64 was produced by us after a scoped unseal; it is not
+        # attacker-controlled HTML. Still keep it to base64 charset.
+        b64 = "".join(ch for ch in opened["image_b64"] if ch.isalnum() or ch in "+/=")
+        image = (
+            f'<p><img src="data:{media};base64,{b64}" alt="Tight plate-region crop" '
+            f'style="max-width:400px;height:auto;border:1px solid #ccc;background:#111;"></p>'
+            '<p class="hint">This is a tight plate-region crop only, not a full '
+            "frame or a scene. Compare the characters to the disclosed plate. "
+            "This view has been recorded in the audit ledger.</p>"
+        )
+    else:
+        image = (
+            "<p>No plate-region crop was stored for this read. You can still "
+            "confirm or reject against the disclosed plate text and metadata.</p>"
+        )
+    if kind == "rejected":
+        actions = f"<p><strong>{status}</strong></p>"
+    else:
+        actions = (
+            f"<p>{templates.escape(status)}</p>"
+            '<form method="post" action="/search/confirm" style="display:inline">'
+            + csrf + hidden +
+            '<input type="hidden" name="decision" value="confirmed">'
+            '<button type="submit">Confirm the plate matches the crop</button></form> '
+            '<form method="post" action="/search/confirm" style="display:inline">'
+            + csrf + hidden +
+            '<input type="hidden" name="decision" value="rejected_misread">'
+            '<button type="submit">Reject as a misread</button></form>'
+        )
+    body = (
+        '<div class="card"><h2>Visual confirmation</h2>'
+        + image + actions +
+        '<p class="hint">A confirmation is an attestation that someone compared '
+        "the read to the crop. It is not a determination of guilt or identity, "
+        "and Justi-key does not decide either. A rejection marks this read as a "
+        "misread and keeps it out of any action.</p>"
+        '<p><a href="/search">Back to search</a></p></div>'
+    )
+    h._send_html(200, h._page("Visual confirmation", body))
+
+
 @route("POST", "/search/confirm")
 def search_confirm(h):
-    """Record a human visual confirmation of one disclosed match."""
+    """Record a human confirm or reject of one disclosed match."""
     user = h._require_login(roles=["requester"])
     form = h._parse_form()
     h._check_csrf(form)
@@ -904,28 +1008,53 @@ def search_confirm(h):
         event_id = int(form.get("event_id", ""))
     except ValueError:
         raise HttpError(400, "Invalid confirmation request.")
+    decision = form.get("decision") or models.DECISION_CONFIRMED
+    if decision not in (models.DECISION_CONFIRMED, models.DECISION_REJECTED):
+        raise HttpError(400, "Invalid review decision.")
     auth_row = models.get_authorization(h.conn, auth_id)
     if auth_row is None or auth_row["requested_by"] != user["id"]:
-        raise HttpError(403, "You cannot confirm a match on someone else's authorization.")
+        raise HttpError(403, "You cannot review a match on someone else's authorization.")
     if auth_row["status"] != "approved":
         raise HttpError(403, "This authorization is not approved.")
     if not models.event_in_authorization_scope(h.conn, event_id, auth_row):
         raise HttpError(403, "That observation is not inside this authorization's scope.")
-    first = models.confirm_visual_review(h.conn, auth_id, event_id, user["id"])
-    if first:
+    try:
+        changed = models.record_visual_review(
+            h.conn, auth_id, event_id, user["id"], decision)
+    except models.ReviewError as exc:
+        raise HttpError(403, str(exc))
+    if changed and decision == models.DECISION_CONFIRMED:
         audit.append_event(h.conn, "visual_confirmation", user["username"], {
             "authorization_id": auth_id, "event_id": event_id,
             "note": "human visual confirmation of a disclosed read; not a finding of guilt",
         })
+        title, heading = "Visual confirmation", "Visual confirmation recorded"
+        body_text = (
+            "<p>A person has recorded that they visually reviewed this read "
+            "against the plate-region crop when one was stored. "
+            "That is not a determination of guilt or identity, and Justi-key "
+            "does not decide either.</p>"
+            '<p class="hint">No further action is authorized by this confirmation alone.</p>'
+        )
+    elif changed and decision == models.DECISION_REJECTED:
+        audit.append_event(h.conn, "visual_rejection", user["username"], {
+            "authorization_id": auth_id, "event_id": event_id,
+            "note": "read marked as a misread; it cannot be used for any action",
+        })
+        title, heading = "Misread recorded", "Read rejected as a misread"
+        body_text = (
+            "<p>This read has been marked as a misread. It will not be used "
+            "for any action, including under a later authorization.</p>"
+        )
+    else:
+        title, heading = "Visual review", "Review already recorded"
+        body_text = "<p>This decision was already recorded for this match.</p>"
     body = (
-        '<div class="card"><h2>Visual confirmation recorded</h2>'
-        "<p>A person has recorded that they visually reviewed this read. "
-        "That is not a determination of guilt or identity, and Justi-key "
-        "does not decide either.</p>"
-        '<p class="hint">No further action is authorized by this confirmation alone.</p>'
+        f'<div class="card"><h2>{heading}</h2>'
+        + body_text +
         '<p><a href="/search">Back to search</a></p></div>'
     )
-    h._send_html(200, h._page("Visual confirmation", body))
+    h._send_html(200, h._page(title, body))
 
 
 # ===========================================================================

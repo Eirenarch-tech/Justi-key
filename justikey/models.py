@@ -1,9 +1,10 @@
 """Data-access layer: users, sessions, LPR events, and authorizations."""
+import base64
 import hashlib
 import hmac
 from datetime import timedelta
 
-from . import config, confidence as certainty, crypto_store, crypto_utils, timeutil
+from . import config, confidence as certainty, crop, crypto_store, crypto_utils, timeutil
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +187,8 @@ def scope_token(conn, plate):
 
 
 def insert_event(conn, plate, captured_at, camera_id, confidence, location, source_id,
-                 source_ref=None, adapter=None, agreement_count=None, source=None):
+                 source_ref=None, adapter=None, agreement_count=None, source=None,
+                 plate_crop=None):
     """Store an observation, encrypting the protected fields when enabled.
 
     `source_id` is the vendor's own label for the feed -- a claim carried in
@@ -195,12 +197,15 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
     what provenance and audit attribution use.
 
     Low-certainty reads are refused here, so they are never sealed or
-    indexed even if a caller skipped the ingest filter.
+    indexed even if a caller skipped the ingest filter. A tight plate-region
+    crop, if supplied, is sealed only after that check, under the same
+    disclosure key and record identity as the plate.
     """
     if source is None and source_ref is not None:
         source = get_source(conn, source_ref)
     verdict = certainty.check_for_storage(confidence, agreement_count, source)
     captured_at = timeutil.parse(captured_at)
+    crop_obj = crop.validate(plate_crop) if plate_crop else None
     sealer = sealer_for(conn)
     if sealer is not None:
         # v3: seal to the disclosure public key. Nothing on this path can read
@@ -208,15 +213,27 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
         index = scope_token(conn, plate)
         env = sealer.seal({"plate": plate, "location": location},
                           captured_at, camera_id, index)
+        crop_ct = crop_wrapped = crop_eph = None
+        if crop_obj is not None:
+            # A separate envelope: disclosing the plate must not also open
+            # the image. Same record_uid so the crop is bound to this sighting.
+            cenv = sealer.seal(
+                {"media_type": crop_obj.media_type,
+                 "bytes": base64.b64encode(crop_obj.data).decode("ascii")},
+                captured_at, camera_id, index, record_uid=env["record_uid"])
+            crop_ct, crop_wrapped, crop_eph = (
+                cenv["record_ct"], cenv["wrapped_key"], cenv["ephemeral_pub"])
         cur = conn.execute(
             "INSERT INTO lpr_events (plate, captured_at, camera_id, confidence, location, "
             "source_id, source_ref, adapter, plate_index, record_ct, wrapped_key, "
             "ephemeral_pub, record_uid, seal_version, seal_kem, recipient_key_id, "
-            "ingested_at, agreement_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "ingested_at, agreement_count, crop_ct, crop_wrapped_key, crop_ephemeral_pub) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("", captured_at, camera_id, verdict["score"], None, source_id, source_ref, adapter,
              index, env["record_ct"], env["wrapped_key"], env["ephemeral_pub"],
              env["record_uid"], env["seal_version"], env.get("seal_kem"),
-             env["recipient_key_id"], timeutil.now_iso(), verdict["agreement"]))
+             env["recipient_key_id"], timeutil.now_iso(), verdict["agreement"],
+             crop_ct, crop_wrapped, crop_eph))
         return cur.lastrowid
 
     cipher = cipher_for(conn)
@@ -353,11 +370,17 @@ def accept_observations(conn, source, batch):
         if not verdict["accepted"]:
             discarded[verdict["reason"]] += 1
             continue
+        try:
+            plate_crop = crop.extract(item)
+        except crop.CropError as exc:
+            malformed.append({"index": index, "error": str(exc)})
+            continue
         event_id = insert_event(
             conn, obs["plate"], obs["captured_at"], obs["camera_id"], verdict["score"],
             obs["location"], obs["source_label"],
             source_ref=source["id"], adapter=source["adapter"],
             agreement_count=verdict["agreement"], source=source,
+            plate_crop=plate_crop,
         )
         accepted.append(event_id)
     if discarded:
@@ -365,24 +388,88 @@ def accept_observations(conn, source, batch):
     return accepted, malformed, dict(discarded)
 
 
-def confirm_visual_review(conn, authorization_id, event_id, user_id):
-    """Record that a person visually reviewed a disclosed match.
+class ReviewError(ValueError):
+    """A visual review was refused."""
 
-    This is an attestation that someone looked at the read, not a finding
-    of guilt or identity. Returns True if this was the first confirmation.
+
+DECISION_CONFIRMED = "confirmed"
+DECISION_REJECTED = "rejected_misread"
+
+
+def record_visual_review(conn, authorization_id, event_id, user_id, decision):
+    """Record a confirm or reject of one disclosed match.
+
+    Confirmation is an attestation that someone compared the disclosed
+    plate to the crop (or, if no crop was stored, to the disclosed text).
+    It is not a finding of guilt or identity. A rejection marks the
+    stored observation as a misread so it cannot be used for any action,
+    including under a later authorization.
+
+    A rejected read cannot later be confirmed. A confirmed read may still
+    be rejected, as a correction, and that rejection is durable.
+
+    Returns True if this call wrote or changed a review.
     """
-    cur = conn.execute(
-        "INSERT OR IGNORE INTO disclosure_confirmations "
-        "(authorization_id, event_id, confirmed_by, confirmed_at) VALUES (?,?,?,?)",
-        (authorization_id, event_id, user_id, timeutil.now_iso()))
-    return cur.rowcount == 1
+    if decision not in (DECISION_CONFIRMED, DECISION_REJECTED):
+        raise ReviewError("decision must be confirmed or rejected_misread")
+    event = conn.execute(
+        "SELECT id, review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    if event is None:
+        raise ReviewError("observation not found")
+    if event["review_status"] == DECISION_REJECTED and decision == DECISION_CONFIRMED:
+        raise ReviewError(
+            "this read was rejected as a misread and cannot be used for action")
+    now = timeutil.now_iso()
+    existing = conn.execute(
+        "SELECT id, decision FROM disclosure_confirmations "
+        "WHERE authorization_id=? AND event_id=?",
+        (authorization_id, event_id)).fetchone()
+    if existing is not None and existing["decision"] == decision:
+        return False
+    if existing is None:
+        conn.execute(
+            "INSERT INTO disclosure_confirmations "
+            "(authorization_id, event_id, confirmed_by, confirmed_at, decision) "
+            "VALUES (?,?,?,?,?)",
+            (authorization_id, event_id, user_id, now, decision))
+    else:
+        conn.execute(
+            "UPDATE disclosure_confirmations "
+            "SET decision=?, confirmed_by=?, confirmed_at=? WHERE id=?",
+            (decision, user_id, now, existing["id"]))
+    # Durable on the observation: a later authorization must not treat a
+    # rejected misread as an actionable sighting.
+    if decision == DECISION_REJECTED or event["review_status"] != DECISION_REJECTED:
+        conn.execute(
+            "UPDATE lpr_events SET review_status=?, reviewed_at=?, reviewed_by=? WHERE id=?",
+            (decision, now, user_id, event_id))
+    return True
+
+
+def confirm_visual_review(conn, authorization_id, event_id, user_id):
+    """Record a confirmation. Kept for callers that predate reject-as-misread."""
+    return record_visual_review(
+        conn, authorization_id, event_id, user_id, DECISION_CONFIRMED)
 
 
 def confirmation_map(conn, authorization_id):
     rows = conn.execute(
-        "SELECT event_id, confirmed_by, confirmed_at FROM disclosure_confirmations "
-        "WHERE authorization_id=?", (authorization_id,)).fetchall()
+        "SELECT event_id, confirmed_by, confirmed_at, decision "
+        "FROM disclosure_confirmations WHERE authorization_id=?",
+        (authorization_id,)).fetchall()
     return {r["event_id"]: dict(r) for r in rows}
+
+
+def event_is_actionable(conn, event_id):
+    """A read is only actionable after a human confirms it, and never after a misread rejection."""
+    row = conn.execute(
+        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    return row is not None and row["review_status"] == DECISION_CONFIRMED
+
+
+def event_has_crop(row):
+    """Whether a sealed plate-region crop is stored. Does not open it."""
+    return bool(row["crop_ct"] if "crop_ct" in row.keys() else None)
 
 
 def event_in_authorization_scope(conn, event_id, auth_row):

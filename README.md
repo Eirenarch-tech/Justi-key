@@ -990,9 +990,12 @@ drops those reads instead of storing them.
 - A missing or unparseable score is treated as low certainty and discarded.
   The adapter no longer invents a default of 0.9.
 - Every disclosed match is marked **unverified** until a person records a
-  visual confirmation. That confirmation is an attestation that someone
-  looked, not a finding of guilt or identity. JustiKey does not decide
-  guilt, and no action should be taken on an unverified match.
+  visual confirmation against the sealed plate-region crop, when one was
+  stored. That confirmation is an attestation that someone compared the
+  read to the crop, not a finding of guilt or identity. JustiKey does not
+  decide guilt, and no action should be taken on an unverified or rejected
+  match. A rejection marks the read as a misread and keeps it out of any
+  later action.
 
 The filter runs at the edge agent **and** at `POST /ingest`, including
 third-party ALPR feeds. A per-source mapping names which payload field
@@ -1018,11 +1021,25 @@ transient OCR flicker and low-certainty look-alikes. They are not a
 guarantee that a stored plate is the vehicle that was there, and they do
 not make a disclosed match into evidence of guilt.
 
-In this prototype, raw frames and plate crops are not stored, so the
-visual confirmation is a person's attestation against the disclosed plate
-text and metadata, not a side-by-side check against a photograph. A later
-design could add a scoped crop for that review; that is a separate
-decision, and it is not on by default.
+**Scoped plate-region crop.** A tight crop of the plate, not a full frame
+and not a scene, may be stored with a high-certainty read so a reviewer
+can catch residual misreads that still pass the 0.98 threshold. The crop
+is sealed under the same disclosure key and record identity as the plate,
+in a separate envelope, so opening a disclosure does not also open the
+image. It is unsealed only after a two-person scoped disclosure, only on
+the confirmation step, and every view is written to the audit ledger
+(without the image bytes). It is deleted with the observation when
+retention runs. Third-party feeds may supply a crop optionally, under the
+same limits (PNG or JPEG, at most 400×160 px and 16 KiB, and a wide
+plate-like aspect ratio). An attached crop that exceeds those limits
+refuses the whole observation, so a full frame is not silently dropped
+while the plate is kept. If no crop is supplied, review is still against
+the disclosed text.
+
+This is a privacy tradeoff. Even a tight plate crop can show a sliver of
+the vehicle, a bumper sticker, or, if a feed sends a sloppy crop, more
+than a plate. Size and shape limits cannot prove a third-party image is
+only a plate. Raw frames and context images are still not accepted.
 
 ### Batch ingest and intermittent links
 

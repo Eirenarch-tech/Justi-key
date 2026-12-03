@@ -44,6 +44,9 @@ DENIAL_MESSAGES = {
                         "opened.",
     "presence_unavailable": "You have no signing key enrolled, and this deployment requires "
                             "every disclosure to carry proof that the requester is present.",
+    "disclosure_required": "The plate crop can be opened only after this approval has been "
+                           "used to disclose the matching records.",
+    "event_out_of_scope": "That observation is not inside this authorization's scope.",
 }
 
 
@@ -206,3 +209,53 @@ def evaluate_disclosure(conn, auth_id, requested_plate, actor_user,
         event["location"] = fields.get("location")
         events.append(event)
     return True, None, events
+
+
+def open_plate_crop(conn, auth_id, event_id, actor_user):
+    """Unseal one plate-region crop after a disclosure, or explain why not.
+
+    Returns (ok, reason, crop). `crop` is a dict with has_crop and, when
+    present, media_type and image_b64. The caller must audit the view.
+    This does not spend another disclosure use.
+    """
+    auth_row = models.get_authorization(conn, auth_id)
+    if auth_row is None:
+        return False, "authorization_not_found", None
+    if auth_row["requested_by"] != actor_user["id"]:
+        return False, "authorization_not_owned_by_requester", None
+    if auth_row["status"] != "approved":
+        return False, "authorization_not_approved", None
+    if not auth_row["approval_expires_at"] or auth_row["approval_expires_at"] <= timeutil.now_iso():
+        return False, "authorization_expired", None
+    # The service, not this count, is what actually requires a prior
+    # disclosure. A compromised application could skip this check; the
+    # disclosure service refuses a crop until the approval has been spent
+    # at least once.
+    signed_ok, signature_reason = approvals.verify_authorization(conn, auth_row)
+    if not signed_ok:
+        unsigned = signature_reason == "approval carries no signature"
+        if not unsigned or config.REQUIRE_SIGNED_APPROVALS:
+            return False, "approval_signature_invalid", None
+    if not models.event_in_authorization_scope(conn, event_id, auth_row):
+        return False, "event_out_of_scope", None
+
+    event = conn.execute("SELECT * FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    try:
+        service = disclosure.service_for(conn, conn.db_path or "")
+    except disclosure.DisclosureError:
+        return False, "disclosure_unavailable", None
+    if service is None:
+        return True, None, {"id": event_id, "has_crop": False}
+
+    approver = models.get_user_by_id(conn, auth_row["approved_by"])
+    statement = approvals.build_statement(
+        auth_row, actor_user["username"], approver["username"],
+        auth_row["approved_at"], auth_row["approval_expires_at"],
+        approver_key_id=approvals.signing_key_id(approver["signing_pub"]))
+    try:
+        opened = service.disclose_crop(
+            dict(event), statement, auth_row["approval_signature"],
+            actor_user["username"])
+    except (disclosure.DisclosureError, sealing.SealingError):
+        return False, "disclosure_refused", None
+    return True, None, opened

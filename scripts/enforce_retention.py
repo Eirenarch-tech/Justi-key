@@ -61,6 +61,12 @@ def main():
             print("\n  Dry run. Re-run with --apply to delete them.")
             return
 
+        # Reviews reference the observation. Delete them first so a foreign
+        # key does not keep an expired plate crop on disk. The crop lives on
+        # the event row and is removed with it.
+        conn.execute(
+            "DELETE FROM disclosure_confirmations WHERE event_id IN "
+            "(SELECT id FROM lpr_events WHERE captured_at < ?)", (cutoff,))
         conn.execute("DELETE FROM lpr_events WHERE captured_at < ?", (cutoff,))
         remaining = conn.execute("SELECT COUNT(*) c FROM lpr_events").fetchone()["c"]
         # Audited so a purge is reviewable, and so an unexplained drop in the

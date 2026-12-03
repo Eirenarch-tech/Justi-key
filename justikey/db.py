@@ -91,7 +91,18 @@ CREATE TABLE IF NOT EXISTS lpr_events (
     ingested_at TEXT NOT NULL,
     -- How many consecutive high-certainty reads agreed on this plate
     -- before it was stored. Required at ingest.
-    agreement_count INTEGER
+    agreement_count INTEGER,
+    -- A tight plate-region crop, sealed separately from plate and location
+    -- so opening a disclosure does not also open the image. Bound to the
+    -- same record_uid as the observation.
+    crop_ct TEXT,
+    crop_wrapped_key TEXT,
+    crop_ephemeral_pub TEXT,
+    -- Durable visual-review outcome: confirmed or rejected_misread.
+    -- A rejected read stays out of any later action.
+    review_status TEXT,
+    reviewed_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id)
 );
 -- The index on source_ref is created by migrate(), not here: on an existing
 -- database this script runs before the column has been added, and indexing a
@@ -319,6 +330,12 @@ EVENT_COLUMNS = (
     # happens to be reading it. Bound into the AAD, so it cannot be edited.
     ("seal_kem", "TEXT"),
     ("agreement_count", "INTEGER"),
+    ("crop_ct", "TEXT"),
+    ("crop_wrapped_key", "TEXT"),
+    ("crop_ephemeral_pub", "TEXT"),
+    ("review_status", "TEXT"),
+    ("reviewed_at", "TEXT"),
+    ("reviewed_by", "INTEGER"),
 )
 
 AUTHORIZATION_COLUMNS = (
@@ -410,7 +427,14 @@ def migrate(conn):
         "event_id INTEGER NOT NULL REFERENCES lpr_events(id), "
         "confirmed_by INTEGER NOT NULL REFERENCES users(id), "
         "confirmed_at TEXT NOT NULL, "
+        "decision TEXT NOT NULL DEFAULT 'confirmed', "
         "UNIQUE (authorization_id, event_id))")
+    confirm_cols = {row["name"] for row in conn.execute(
+        "PRAGMA table_info(disclosure_confirmations)")}
+    if "decision" not in confirm_cols:
+        conn.execute(
+            "ALTER TABLE disclosure_confirmations "
+            "ADD COLUMN decision TEXT NOT NULL DEFAULT 'confirmed'")
 
     # Keys issued before per-source identity existed still work, but are now
     # attributed to an explicit legacy source rather than to whatever name a

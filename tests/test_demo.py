@@ -36,6 +36,7 @@ class TestGuidedDemo(unittest.TestCase):
             self.assertEqual(p.returncode, 0, out)
             for needle in ("0 of 14 sample plates appear", "4 records disclosed",
                            "discarded as low-certainty",
+                           "sealed plate-region crop",
                            "not a finding of guilt",
                            "DENIED and logged", "the hash chain breaks",
                            "prove entries were removed", "Story complete",
