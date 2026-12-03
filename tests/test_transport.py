@@ -243,6 +243,7 @@ class TestTransportSelection(unittest.TestCase):
     """The URL scheme is the whole configuration difference between a
     development deployment and a Nitro one."""
 
+    @unittest.skipUnless(hasattr(socket, "AF_VSOCK"), "this Python has no AF_VSOCK")
     def test_a_vsock_url_selects_the_vsock_transport(self):
         chosen = transport.for_url("vsock://16:8091")
         self.assertEqual(chosen.name, "vsock")
@@ -258,6 +259,7 @@ class TestTransportSelection(unittest.TestCase):
                 with self.assertRaises(transport.TransportError):
                     transport.for_url(bad)
 
+    @unittest.skipUnless(hasattr(socket, "AF_VSOCK"), "this Python has no AF_VSOCK")
     def test_the_client_takes_the_transport_from_the_url(self):
         from justikey import custodian
 
@@ -322,7 +324,7 @@ class TestTheProductionInvariant(unittest.TestCase):
         import subprocess
 
         process = subprocess.Popen(
-            [sys.executable, os.path.join(ROOT, "scripts", "custodian_server.py"),
+            [sys.executable, "-u", os.path.join(ROOT, "scripts", "custodian_server.py"),
              "--client-secret", "s" * 32, "--index-key", "11" * 32,
              "--ledger", os.path.join(self.dir, "ledger.db"),
              "--presence-mode", "off", "--key-file", self.key_file,

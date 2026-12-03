@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS lpr_events (
     location_ct TEXT,
     -- v2 sealing: the protected fields under a per-record key, that record
     -- key wrapped to the disclosure public key, and the ephemeral public key
-    -- the wrap used. The application can write these and cannot open them.
+    -- the wrap used. The write path can produce these; opening them needs
+    -- the disclosure private key, which this process holds only in local mode.
     record_ct TEXT,
     wrapped_key TEXT,
     ephemeral_pub TEXT,
@@ -423,8 +424,10 @@ def _enable_encryption_if_appropriate(conn):
         return
     crypto_store.enable_encryption(conn, conn.db_path)
 
-    # Prefer per-record sealing for a database starting out empty: the
-    # application then never holds the ability to read what it collects.
+    # Prefer per-record sealing for a database starting out empty: the write
+    # path then holds only a public key. In local mode this process still
+    # loads the private key and can open sealed records; the split is
+    # enforced only when the disclosure service runs separately.
     from . import sealing
     if config.SEAL_RECORDS and sealing.SEALING_AVAILABLE:
         from . import disclosure

@@ -47,7 +47,11 @@ them, and make approval the step that mints a narrowly scoped read capability.
 `K_r`; the fields are sealed under `K_r`, and `K_r` is wrapped to a public
 key. The application server holds only the public half. A compromised app
 server can keep collecting and can prove nothing about what it already holds
-— it cannot read a single stored plate.
+— it cannot read a single stored plate. That is the target when the
+disclosure service is a separate process and principal. In the default
+laptop demo (`local` mode) the application process also loads the private
+key and can open sealed records; the split is structural rather than
+enforced. See stage 2 below.
 
 **Approval mints a capability.** The approver signs the authorization with
 their own key (in the strong form, a smartcard or HSM-held key). The

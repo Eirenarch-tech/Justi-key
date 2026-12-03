@@ -69,7 +69,8 @@ Running it on the same box as the application is theatre.
 ## 3. Compromise of the web application
 
 With the application fully compromised — database, environment, arbitrary
-SQL, code execution — the following hold and are tested:
+SQL, code execution — and with the disclosure service running separately
+(`JUSTIKEY_DISCLOSURE_URL` is set), the following hold and are tested:
 
 | Attempt | Result |
 |---|---|
@@ -83,10 +84,13 @@ SQL, code execution — the following hold and are tested:
 | Reuse a genuine live approval at `/disclose` | refused without fresh proof the requester is present (finding 5); where no requester key is enrolled, possible within scope, window and count, capped and logged |
 | Sign as a requester whose password it captured | refused once that requester holds a security key |
 
-The precise claim this supports is: **the application cannot decrypt stored
-observations after ingestion.** It is *not* "the application never has access
-to the plate" — the application receives the plaintext plate at ingest and
-seals it. Those are different statements and only the first is true today.
+The precise claim this supports is: **with a separated disclosure service,
+the application cannot decrypt stored observations after ingestion.** It is
+*not* "the application never has access to the plate" — the application
+receives the plaintext plate at ingest and seals it. Those are different
+statements, and the first is true only in remote mode. In the default laptop
+demo (`local` mode) the application process also loads the disclosure private
+key and can open sealed records.
 
 ## 4. Approval forgery
 

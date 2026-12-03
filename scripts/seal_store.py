@@ -577,8 +577,9 @@ def cmd_rekey_credentials(args, conn):
     # rotates the index key -- and every stored plate_index then refers to a
     # key nothing computes any more. Worse, the index is bound into each
     # envelope's AAD, so repairing it would mean resealing every record, which
-    # requires opening them, which under v3 this process cannot do. The store
-    # would be intact, verified, and permanently unsearchable.
+    # requires opening them, which, once the disclosure key has left this
+    # process, this process cannot do. The store would be intact, verified,
+    # and permanently unsearchable.
     #
     # The test is whether this application derives the index key the *store*
     # uses. resolve_index_key answers exactly that: it returns a key in local

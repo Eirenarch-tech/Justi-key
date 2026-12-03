@@ -4,9 +4,13 @@
 Demonstrates the model in docs/capability-model.md end to end, standalone, so
 the design can be judged before any of it lands in the main codebase.
 
-The claim under test: a compromised application server should be unable to
-read plate history, even holding the whole database and its own keys, unless
-an approver has signed a scoped authorization.
+The claim under test is the separated-key model in
+docs/capability-model.md, not the default laptop demo (which runs in local
+mode and loads the disclosure key into the same process). This script stands
+up a toy application that holds only a public key, so a compromised app
+server should be unable to read plate history, even holding the whole
+database and its own keys, unless an approver has signed a scoped
+authorization.
 
 Run it:  python3 scripts/capability_poc.py
 """

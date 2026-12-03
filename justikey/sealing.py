@@ -4,8 +4,11 @@ Stages 2-3 of docs/capability-model.md.
 
 Each observation gets a fresh random record key; its fields are sealed under
 that key, and the record key is wrapped to a disclosure *public* key using an
-ephemeral X25519 exchange. The application holds only the public half, so it
-can keep collecting for ever and still open nothing.
+ephemeral key agreement (P-256-ECDH by default; X25519 for legacy jk-seal-v3).
+The write path holds only the public half, so it can keep collecting without
+itself opening anything. Opening requires the disclosure private key, which
+this process also loads in local mode (the default laptop demo). The split is
+enforced only when the disclosure service is separate.
 
     seal   : public key  -> envelope
     open   : private key -> the fields back

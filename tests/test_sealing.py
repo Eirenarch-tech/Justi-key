@@ -1,8 +1,9 @@
 """Per-record sealing and the disclosure boundary (stages 2-3).
 
 The write path holds a public key only. Opening goes through the disclosure
-service, which verifies the approver's signature against its own registry of
-enrolled keys and re-derives scope for itself.
+service (in local mode, in-process; the split is enforced only when that
+service is separate), which verifies the approver's signature against its
+own registry of enrolled keys and re-derives scope for itself.
 """
 import os
 import shutil

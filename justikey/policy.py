@@ -137,8 +137,9 @@ def evaluate_disclosure(conn, auth_id, requested_plate, actor_user,
             conn, auth_row["target_plate"], auth_row["window_start"],
             auth_row["window_end"])
 
-    # v2 and later: this process cannot open a sealed record. The statement is
-    # built BEFORE the search, because with a custodian the scope token comes
+    # v2 and later: sealed records are opened only through the disclosure
+    # service (in local mode that service still runs in this process). The
+    # statement is built BEFORE the search, because with a custodian the scope token comes
     # from the approval rather than from a plate this process names -- an
     # arbitrary-plate token is an enumeration oracle, so the approval is what
     # entitles a search at all.

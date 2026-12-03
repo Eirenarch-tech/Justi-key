@@ -1,4 +1,9 @@
-# JustiKey — Privacy-First ALPR Access Control Platform
+# JustiKey — Privacy-First ALPR Laboratory Prototype
+
+> **Laboratory prototype.** This is not a deployable system, not a
+> legal-compliance certificate, and it comes with no warranty. See
+> [Known limitations](#known-limitations-of-this-prototype) and
+> [License](#license).
 
 JustiKey is a laboratory prototype for a privacy-first license-plate
 recognition (LPR/ALPR) access-control platform built around one principle:
@@ -9,17 +14,69 @@ recognition (LPR/ALPR) access-control platform built around one principle:
 License-plate observations may be ingested continuously, but historical,
 identifiable records stay locked away until a documented legal authorization
 is created, **independently approved by a second authenticated person**,
-used within a narrow plate-and-time scope, and permanently recorded in a
-tamper-evident audit ledger.
+used within a narrow plate-and-time scope, and recorded in a
+tamper-evident audit ledger. A hash chain alone cannot detect deletion of
+the newest entries until they are checkpointed; an attacker who also holds
+the anchor key can forge checkpoints. See
+[External anchoring](#external-anchoring-closing-the-tail-truncation-gap).
 
 This repository is a runnable prototype of that architecture. It runs on the
 Python standard library with a single dependency — `cryptography`, for
 AES-256-GCM encryption at rest — and no external services, so the whole
 workflow can be exercised on a laptop.
 
+## Run the demo in 2 minutes
+
+> **Laboratory prototype.** The data is synthetic, the demo accounts are public in
+> this README, and nothing here is a deployable system or a legal-compliance
+> certificate. See [Known limitations](#known-limitations-of-this-prototype).
+
+```bash
+python3 -m pip install -r requirements.txt   # one dependency: cryptography
+python3 scripts/demo.py                      # or: scripts/demo.sh   or: make demo
+```
+
+That one command starts a throw-away JustiKey and an independent audit witness (in
+`./demo_data`, wiped on every run, never your real database) and acts out the whole
+idea against the real web app, in about two seconds:
+
+1. **Plates arrive.** 28 synthetic observations from a sample feed plus live traffic
+   from the camera simulator are ingested.
+2. **The history is sealed.** The demo reads the raw database file and shows that none
+   of the plates appear in it; each record is sealed under a disclosure key. In the
+   default laptop demo that key is still loaded into the same process, so the
+   application can open sealed records.
+3. **A two-person, scoped unlock.** `officer1` files a request for one plate in one time
+   window and is refused until `supervisor1` signs an approval (password + one-time
+   code). `officer1` may then read that plate's four sightings, and nothing else: a
+   second plate on the same approval is denied and logged. Self-approval is refused.
+4. **The ledger is verified, then attacked.** The independent verifier checks the hash
+   chain, the signed checkpoints and the witness. Then, on *copies*, the demo (a) rewrites
+   one entry (the chain breaks at that entry) and (b) deletes the disclosure and everything
+   after it (the chain still looks fine, but the checkpoints and the witness prove
+   entries were removed).
+
+When the story ends the web UI stays up so you can click around:
+`http://127.0.0.1:8080/login` with `officer1` / `Requester#2026!`, `supervisor1` /
+`Approver#2026!`, `auditor1` / `Auditor#2026!`. Codes for the second factor:
+`JUSTIKEY_DB=demo_data/justikey.db python3 scripts/show_totp.py officer1`. Press Ctrl-C to
+stop. Useful flags: `--no-serve` (run the story and exit), `--port`, `--witness-port`,
+`--data-dir`, and `--screenshots DIR` (needs `pip install playwright` and a Chrome or
+Chromium).
+
+| Counts only, no plates | Second person signs | One plate, one window | Ledger verified |
+|---|---|---|---|
+| ![dashboard](docs/demo/02_dashboard_counts_only.png) | ![approval](docs/demo/03_two_person_approval.png) | ![disclosure](docs/demo/04_scoped_disclosure.png) | ![verify](docs/demo/06_audit_verify.png) |
+
+The story is covered by `tests/test_demo.py`, so it fails the build if any step stops
+behaving as described. What the demo does **not** show is as important: the disclosure
+key still lives in a file the service reads (see the threat model), there is no real
+plate recognition (the edge agent ships with a stub), and the WebAuthn browser
+ceremonies are not built.
+
 ## Quickstart
 
-Requires Python 3.9+ and `pip install -r requirements.txt`.
+Requires Python 3.10+ and `pip install -r requirements.txt`.
 
 ```bash
 # 1. Start the server (creates demo accounts + a sensor API key on first run)
@@ -96,6 +153,7 @@ justikey/
   config.py      settings (paths, lifetimes, cookie flags) via env vars
   db.py          SQLite schema and connection helper
   crypto_utils.py  PBKDF2 password hashing, RFC 6238 TOTP, session tokens
+  timeutil.py    canonical UTC timestamps for lexicographic window compares
   audit.py       hash-chained audit ledger (append + verify)
   models.py      data access: users, sessions, events, authorizations
   anchor.py      signed checkpoints making tail truncation detectable
@@ -103,13 +161,23 @@ justikey/
   crypto_store.py AES-256-GCM field encryption and keyed blind index
   approvals.py   approver signing keys and signed authorization statements
   sealing.py     per-record seal with a public key, open with the private one
+  kem.py         named key-agreement suites for jk-seal-v4 envelopes
   disclosure.py  the only path that opens a sealed record (local or remote)
   policy.py      disclosure policy engine — the only path to protected data
+  custody.py     software and WebAuthn proof envelopes over one statement
+  presence.py    requester proof-of-presence at disclosure
+  webauthn.py    WebAuthn assertion verification (browser ceremonies not built)
+  registry.py    versioned approver/requester registries the service owns
+  servicekit.py  shared HTTP, ledger, and registry plumbing for the services
+  custodian.py   the key holder that authorizes the unwrap operation
+  transport.py   custodian framing: HTTP in development, vsock in an enclave
+  enclave.py     enclave-side handling of a KMS CiphertextForRecipient
   templates.py   minimal HTML templating (all interpolation is escaped)
   webapp.py      http.server-based router, auth flow, CSRF, all routes
   seed.py        deterministic demo accounts + sensor API key
 
 scripts/
+  demo.py           guided one-command demo (also scripts/demo.sh, make demo)
   run_server.py     start the app (seeds demo data on first run)
   simulator.py      synthetic ALPR observation generator (no camera needed)
   show_totp.py      dev helper: current TOTP code for a demo account
@@ -124,6 +192,7 @@ scripts/
   disclosure_server.py the disclosure service, as its own process and principal
   custodian_server.py  the custodian: verifies the whole context, then agrees once
                        (--transport vsock inside a Nitro enclave)
+  capability_poc.py standalone capability-model demonstration
   verify_audit.py   independent verifier: chain + anchors + witness
 
 tests/
@@ -143,15 +212,31 @@ tests/
   test_signed_ingest.py request signing, replay refusal, need-to-know
   test_approval_signing.py post-approval tampering, forgery, receipts
   test_sealing.py     envelope binding, scoped disclosure, index-key withholding
+  test_reseal_v4.py   v3 -> v4 reseal under a new suite and recipient key
+  test_ceremony.py    v1 -> v3 migration ceremony refusals and checks
+  test_disclosure_limits.py service-side disclosure caps
+  test_presence.py    requester presence required; stolen approval is not enough
+  test_webauthn.py    assertion verification against a synthetic authenticator
+  test_registry.py    registry replacement and rollback detection
+  test_custodian.py   stage 5 key isolation; no unrestricted ECDH oracle
+  test_custodian_process.py custodian over its real HTTP transport
+  test_transport.py   vsock/HTTP framing is not authorization
+  test_index_oracle.py custodian /index must not mint tokens for arbitrary plates
+  test_demo.py        the guided demo's whole story, end to end
 ```
 
-## Storage formats: v1, v2, v3
+## Storage formats: v1, v2, v3 (new envelopes are jk-seal-v4)
 
-How an observation is protected at rest has changed three times, and the
+How an observation is protected at rest has changed several times, and the
 differences are not cosmetic — they are different answers to *who can read
-this*. A database records which format it uses in `meta.encryption_mode`, and
+this*. A database records its store mode in `meta.encryption_mode`, and
 `crypto_store.encryption_mode(conn)` reports it. **New databases are created
-as v3.**
+with `encryption_mode=v3`.** That is the store-level split: the application
+holds a disclosure public key, and the index key belongs with the disclosure
+service. New observations in those databases are written as `jk-seal-v4`
+envelopes (`sealing.FORMAT_VERSION`, default suite P-256-ECDH).
+`jk-seal-v3` remains readable but is never written. A v3→v4 reseal re-wraps
+existing envelopes without changing `encryption_mode`.
 
 | Mode | Protection | Who can read a stored plate |
 |---|---|---|
@@ -162,7 +247,7 @@ as v3.**
 
 The rest of this section describes v1, because a database created before the
 split still uses it and the migration path has to be documented. For how v2
-and v3 actually work, see [Per-record sealing](#per-record-sealing-the-application-cannot-read-what-it-collects)
+and v3 actually work, see [Per-record sealing](#per-record-sealing-the-application-cannot-read-what-it-collects-when-disclosure-is-separate)
 and [Running the service separately](#running-the-service-separately-stage-3).
 
 ### Legacy v1 encryption architecture
@@ -300,7 +385,14 @@ altered afterwards.
 (`JUSTIKEY_REQUIRE_SIGNED_APPROVALS=0` to bridge a migration; re-approve
 outstanding authorizations). A wrong signature is refused either way.
 
-## Per-record sealing: the application cannot read what it collects
+## Per-record sealing: the application cannot read what it collects (when disclosure is separate)
+
+That claim holds only when the disclosure service runs as its own process
+(`JUSTIKEY_DISCLOSURE_URL` is set; see [Running the service separately](#running-the-service-separately-stage-3)).
+The default laptop demo and `scripts/run_server.py` use `local` mode: the
+private key and index key are loaded into the application process, which can
+therefore open sealed records. The split in that mode is structural rather
+than enforced.
 
 Encryption at rest protects a database file that has left the building. It
 does nothing against the application itself, which under v1 held one key that
@@ -1101,11 +1193,14 @@ the chain sees nothing wrong, the anchors prove what is missing:
             8 entries have been removed
 ```
 
-**Key custody is what makes this real.** By default the signing key is
-generated beside the database, which an attacker who can rewrite the ledger
-can usually also read — that fallback raises the bar but does not hold
-against host compromise. Supply the key out of band so it never touches the
-host, and give auditors their own copy:
+**Anchor-key custody matters, but the usual example is not off-host.** By
+default the signing key is generated beside the database, which an attacker
+who can rewrite the ledger can usually also read — that fallback raises the
+bar but does not hold against host compromise. Supplying the key out of band
+keeps it off the database's disk and lets auditors hold their own copy, but
+the command below still places the key in the process environment (and
+typically the launching shell's history). It does not keep the key off the
+host:
 
 ```bash
 JUSTIKEY_ANCHOR_KEY=$(openssl rand -hex 32) python3 scripts/run_server.py
@@ -1169,7 +1264,11 @@ residuals that survive every control here.
 - **Proof of presence.** The requester signs each disclosure, so a stored
   approval is no longer enough on its own. With a software key the attacker's
   window narrows to moments the requester is actually working rather than
-  closing entirely; with hardware it closes.
+  closing entirely. With hardware it would close — a WebAuthn authenticator
+  never exports its private key — but the browser registration and assertion
+  ceremonies are not implemented, so the web interface today collects the
+  requester's password and signs with a software key. See the WebAuthn bullet
+  under **Not implemented** above.
 
 - **Keys outside the database.** Data, index, anchor and disclosure keys can
   all be supplied from a secrets manager, and under v3 the disclosure and
