@@ -203,7 +203,7 @@ PENDING_COOKIE_NAME = "jk_pending"
 
 # --- Misread protection ----------------------------------------------------
 # Recognizer confidence is not a calibrated probability and depends on the
-# engine. Defaults live in justikey.confidence: 0.98 threshold (floor 0.95)
+# engine. Defaults live in justikey.confidence: 0.98 threshold (floor 0.96)
 # and 3 agreeing reads (floor 2). JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1 is
 # required to go below a floor. See justikey/confidence.py.
 

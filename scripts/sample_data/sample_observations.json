@@ -241,7 +241,7 @@
    "location": "South Lot",
    "confidence": 0.9,
    "agreement_count": 3,
-   "_comment": "below the 0.98 default and the 0.95 floor"
+   "_comment": "below the 0.98 default and the 0.96 floor"
   },
   {
    "minutes_ago": 70,

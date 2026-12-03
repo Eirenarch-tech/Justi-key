@@ -37,14 +37,19 @@ class ThresholdPolicyTest(unittest.TestCase):
         self.assertEqual(certainty.resolve_threshold(), 0.98)
         self.assertEqual(certainty.resolve_agreement(), 3)
         self.assertEqual(DEFAULT_MIN_CONFIDENCE, 0.98)
-        self.assertEqual(MIN_CONFIDENCE_FLOOR, 0.95)
+        self.assertEqual(MIN_CONFIDENCE_FLOOR, 0.96)
         self.assertEqual(DEFAULT_AGREEMENT_READS, 3)
         self.assertEqual(AGREEMENT_READS_FLOOR, 2)
 
     def test_a_stricter_threshold_is_allowed(self):
         self.assertEqual(certainty.resolve_threshold(0.99), 0.99)
 
+    def test_the_floor_itself_is_allowed(self):
+        self.assertEqual(certainty.resolve_threshold(0.96), 0.96)
+
     def test_below_the_floor_is_refused_without_the_lab_override(self):
+        with self.assertRaises(PolicyConfigError):
+            certainty.resolve_threshold(0.95)
         with self.assertRaises(PolicyConfigError):
             certainty.resolve_threshold(0.90)
         with self.assertRaises(PolicyConfigError):

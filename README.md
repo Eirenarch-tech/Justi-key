@@ -977,7 +977,7 @@ drops those reads instead of storing them.
 
 **Defaults (the highest standard this prototype will apply):**
 
-- Minimum confidence **0.98**. The floor is **0.95**: you cannot configure a
+- Minimum confidence **0.98**. The floor is **0.96**: you cannot configure a
   lower threshold unless `JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1` is set
   explicitly. 0.90 and below is the band where character substitutions
   (O/0, B/8, 1/I) commonly appear; the floor sits above that band. The

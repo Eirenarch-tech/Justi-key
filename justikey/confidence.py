@@ -26,7 +26,7 @@ DEFAULT_MIN_CONFIDENCE = 0.98
 # Not lowerable without an explicit lab override. 0.90 and below is the
 # band where character substitutions (O/0, B/8, 1/I) commonly slip through
 # commercial ALPR. The floor sits above that band, at "extremely high."
-MIN_CONFIDENCE_FLOOR = 0.95
+MIN_CONFIDENCE_FLOOR = 0.96
 # Same plate string on this many consecutive high-certainty reads before
 # the edge emits an observation. A single high-confidence misread is the
 # harm we are trying not to store.
