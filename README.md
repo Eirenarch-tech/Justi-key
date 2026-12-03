@@ -2,38 +2,51 @@
 
 > **Laboratory prototype.** This is not a deployable system, not a
 > legal-compliance certificate, and it comes with no warranty. See
-> [Known limitations](#known-limitations-of-this-prototype) and
-> [License](#license).
+> [Known limitations](#known-limitations-of-this-prototype),
+> [SECURITY.md](SECURITY.md), and [License](#license).
 
-JustiKey is a laboratory prototype for a privacy-first license-plate
-recognition (LPR/ALPR) access-control platform built around one principle:
+JustiKey is a laboratory prototype exploring privacy-first license-plate
+recognition (LPR/ALPR) access control. It is built around one principle —
+collecting a sensor event should not automatically grant someone the
+authority to identify, search, or use that event — but the prototype
+**still assumes continuous collection**. Identifiable history is locked
+only after ingest. This is an experiment in access control, not a claim
+that collection itself has been minimized.
 
-> **Collecting a sensor event should not automatically grant someone the
-> authority to identify, search, or use that event.**
-
-License-plate observations may be ingested continuously, but historical,
-identifiable records stay locked away until a documented legal authorization
-is created, **independently approved by a second authenticated person**,
-used within a narrow plate-and-time scope, and recorded in a
-tamper-evident audit ledger. A hash chain alone cannot detect deletion of
-the newest entries until they are checkpointed; an attacker who also holds
-the anchor key can forge checkpoints. See
-[External anchoring](#external-anchoring-closing-the-tail-truncation-gap).
+License-plate observations may be ingested continuously. Historical,
+identifiable records then stay locked until a request is created and
+**approved by a second, distinct login** (a different username;
+self-approval is refused). The request names a legal authority, which in
+this prototype is a **free-text field an approver attests to, not a
+verifiable document**. Use is limited to one plate and a time window —
+"narrow" here means at most **90 days** and **25 disclosures** per
+approval, unless those defaults are changed — and every step is recorded
+in a tamper-evident audit ledger. A hash chain alone cannot detect
+deletion of the newest entries until they are checkpointed; an attacker
+who also holds the anchor key can forge checkpoints. See
+[External anchoring](#external-anchoring-detecting-tail-truncation-after-a-checkpoint).
 
 This repository is a runnable prototype of that architecture. It runs on the
 Python standard library with a single dependency — `cryptography`, for
 AES-256-GCM encryption at rest — and no external services, so the whole
 workflow can be exercised on a laptop.
 
+Justi-key is a public Apache-2.0 laboratory prototype from Eirenarch
+Technologies Inc. How to report a vulnerability is in
+[SECURITY.md](SECURITY.md).
+
 ## Run the demo in 2 minutes
 
-> **Laboratory prototype.** The data is synthetic, the demo accounts are public in
-> this README, and nothing here is a deployable system or a legal-compliance
-> certificate. See [Known limitations](#known-limitations-of-this-prototype).
+Requires **Python 3.10+**. The data is synthetic, the demo accounts are
+public in this README, and nothing here is a deployable system or a
+legal-compliance certificate. See
+[Known limitations](#known-limitations-of-this-prototype).
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 python3 -m pip install -r requirements.txt   # one dependency: cryptography
-python3 scripts/demo.py                      # or: scripts/demo.sh   or: make demo
+python3 scripts/demo.py            # or: scripts/demo.sh   or: make demo
 ```
 
 That one command starts a throw-away JustiKey and an independent audit witness (in
@@ -70,58 +83,165 @@ Chromium).
 
 The story is covered by `tests/test_demo.py`, so it fails the build if any step stops
 behaving as described. What the demo does **not** show is as important: the disclosure
-key still lives in a file the service reads (see the threat model), there is no real
+key still lives in a file the service reads (see
+[docs/threat-model.md](docs/threat-model.md) and
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)), there is no real
 plate recognition (the edge agent ships with a stub), and the WebAuthn browser
 ceremonies are not built.
 
-## Quickstart
+## Known limitations of this prototype
 
-Requires Python 3.10+ and `pip install -r requirements.txt`.
+This is a lab prototype, not a deployable system. Read
+[docs/threat-model.md](docs/threat-model.md) and
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) alongside this list — they
+state what the architecture does and does not defend against, including
+the residuals that survive every control here. A shorter researcher-facing
+list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
+
+**Particularly relevant for reviewers of the camera path:**
+
+- **Plates leave the edge in plaintext today.** The edge agent buffers
+  observations as plaintext JSONL and POSTs them to `/ingest`, by default
+  over plain HTTP. `signed_headers` is imported in the agent but not used,
+  so the agent cannot talk to a source configured for HMAC signed ingest.
+  Sealing happens in the application after the plate arrives. Encrypting
+  plates at the edge, before they travel, is planned and is not on `main`
+  yet. A packet capture of the ingest path, a debug log, or a stolen send
+  buffer therefore yields plate text.
+- **`camera_id` and `captured_at` stay plaintext** on stored observations.
+  They are needed to filter and operate the system, and they are not
+  sealed.
+- **This prototype has not been tested against real cameras.** The edge
+  agent ships with a stub recognizer. It is not a deployable access-control
+  product and makes no compliance claim.
+
+**On authorization, scope, and retention:**
+
+- **"Two-person" means a second, distinct login.** The data layer refuses
+  `requested_by == approver_id`. It does not stop one person who holds both
+  passwords, or an operator who can create both accounts.
+- **Legal authority is a free-text field** an approver attests to. It is
+  not a cryptographically signed or otherwise verifiable warrant document.
+- **"Narrow" scope is one plate and a time window, with defaults of 90
+  days and 25 disclosures per approval.** Those caps are real, and they
+  are also wide enough that a single approval can cover three months of
+  one plate's history.
+- **Retention defaults to 365 days.** `scripts/enforce_retention.py`
+  deletes observations past that window and audits the purge, but nothing
+  schedules it. Until you run it, observations remain.
+
+**Not implemented, and needed before real plate data:**
+
+- **The WebAuthn browser ceremonies.** Assertion verification, the custody
+  layer and credential enrolment are built and tested; the registration and
+  assertion pages that would let a user enrol and use a security key through
+  the web interface are not. Hardware custody works today only for a
+  deployment that obtains the registration values by other means.
+- **The disclosure key in hardware.** It is a file the service reads into
+  memory. An HSM or KMS that performs the key agreement itself, and re-checks
+  scope before doing so, is the next concentration of risk to break up
+  (threat-model finding 2).
+- **mTLS or device-identity authentication for sensor ingest.** Sensors
+  authenticate with per-source bearer or HMAC credentials, not device
+  identity.
+- **Enterprise identity** — FIDO2/WebAuthn, CAC/PIV, or an IdP — in place of
+  local accounts with TOTP.
+- **Asymmetric anchor signatures and WORM or transparency-log anchoring.**
+  The prototype ships HMAC checkpoints plus an independent witness, so a
+  party holding the anchor key can forge checkpoints.
+- **Ingest rate limiting.** Login throttling exists; the ingest endpoints
+  have none, so a caller with a bad credential can still drive audit writes.
+- **Legal holds, multi-tenancy, intrusion monitoring, and incident-response
+  tooling.**
+- **A durable job to prune spent TOTP records.** Sessions are purged
+  opportunistically at login; `used_totp` rows accumulate.
+
+**Implemented, but read the caveat:**
+
+- **Proof of presence.** The requester signs each disclosure, so a stored
+  approval is no longer enough on its own *when a requester key is
+  enrolled*. With a software key the attacker's window narrows to moments
+  the requester is actually working rather than closing entirely. With
+  hardware it would close — a WebAuthn authenticator never exports its
+  private key — but the browser registration and assertion ceremonies are
+  not implemented, so the web interface today collects the requester's
+  password and signs with a software key. See the WebAuthn bullet under
+  **Not implemented** above. If no requester key is enrolled, a genuine
+  stored approval can still be replayed.
+
+- **Keys outside the database.** Data, index, anchor and disclosure keys can
+  all be supplied from a secrets manager, and under v3 the disclosure and
+  index keys live in a separate service. The development fallback writes a
+  key file beside the database and says so on stderr every time.
+- **Login lockout.** Accounts lock after repeated failures and the lockout is
+  audited. It is per-username, so it does not stop password spraying across
+  many accounts.
+
+## Security
+
+Good-faith testing of the **local lab demo** is welcome. Please report
+vulnerabilities privately — see [SECURITY.md](SECURITY.md) for how to
+reach us, what response time you can expect from a lab prototype, and the
+safe-harbor terms (the local demo only; never deployed cameras or
+third-party systems).
+
+- [Testing scope](docs/TESTING_SCOPE.md) — what is in and out of scope,
+  how to spin up the demo, and known issues you should not re-report as
+  new.
+- [Camera-to-Justi-key threat model](docs/THREAT_MODEL.md) — residuals on
+  the camera path, including that plates still leave the edge in
+  plaintext.
+- [Architecture threat model](docs/threat-model.md) — findings the test
+  suite already measures.
+
+## Running the server yourself
+
+The guided demo above is the supported entry point. To start the pieces
+separately, after the same venv install:
 
 ```bash
-# 1. Start the server (creates demo accounts + a sensor API key on first run)
 python3 scripts/run_server.py --port 8080
-
-# 2. In another terminal, feed it synthetic ALPR observations
+# in another terminal, after noting the API key the server printed:
 python3 scripts/simulator.py --api-key <printed-by-run_server> --count 30
-
-# 3. Open http://127.0.0.1:8080/login in a browser
 ```
 
-Optionally run an independent audit witness alongside it, so deletion of the
-audit tail becomes provable rather than merely suspected:
+Open http://127.0.0.1:8080/login. The first `run_server.py` run prints the
+same demo accounts as the guided demo. TOTP codes for a database created
+this way in the current directory:
+
+```bash
+python3 scripts/show_totp.py officer1
+```
+
+If you just ran `scripts/demo.py`, the database is under `demo_data/`
+instead:
+
+```bash
+JUSTIKEY_DB=demo_data/justikey.db python3 scripts/show_totp.py officer1
+```
+
+Optionally run an independent audit witness alongside the server, so
+deletion of the audit tail becomes provable rather than merely suspected:
 
 ```bash
 python3 scripts/witness_server.py --port 8090 --store witness.jsonl
 JUSTIKEY_WITNESS_URL=http://127.0.0.1:8090 python3 scripts/run_server.py --port 8080
 ```
 
-The first `run_server.py` run prints demo credentials to the console:
-
-| role       | username     | password          | purpose                              |
-|------------|--------------|-------------------|---------------------------------------|
-| requester  | `officer1`     | `Requester#2026!`  | creates authorization requests, searches once approved |
-| approver   | `supervisor1`  | `Approver#2026!`   | independently reviews and approves/denies requests |
-| auditor    | `auditor1`     | `Auditor#2026!`    | read-only oversight of requests and the audit ledger |
-
-Every account also has a TOTP secret. Since this is a local lab prototype
-with no external authenticator app in the loop, generate the current code
-with:
-
-```bash
-python3 scripts/show_totp.py officer1
-```
-
-Use `--reset` to wipe the database and start over: `python3 scripts/run_server.py --reset`.
+Use `--reset` to wipe the database and start over:
+`python3 scripts/run_server.py --reset`.
 
 ## Demonstration workflow
 
 1. `officer1` signs in (password, then TOTP) and creates an authorization
-   naming a case number, legal authority (warrant reference), investigative
-   purpose, a single target plate, and a bounded time window. The request
-   sits in `pending` state — nothing is disclosable yet.
+   naming a case number, a legal authority (a free-text field, not a
+   verifiable warrant document), an investigative purpose, a single target
+   plate, and a bounded time window. The request sits in `pending` state —
+   nothing is disclosable yet.
 2. `officer1` cannot approve their own request: the UI hides the control,
    and the server independently rejects it even if the request were forged.
+   "Two-person" here means a second, distinct login, not a second human
+   the system can verify.
 3. `supervisor1` signs in separately, reviews the request, and approves it
    with their password and a fresh TOTP code. The password unlocks their
    signing key, so the approval is signed rather than merely recorded.
@@ -144,7 +264,7 @@ against the raw stored files, rather than importing the server's own audit
 module — an independent verifier, not a callback into the code that wrote
 the ledger. It reports three layers: the hash chain, the local anchor log,
 and an independent witness (see
-[External anchoring](#external-anchoring-closing-the-tail-truncation-gap)).
+[External anchoring](#external-anchoring-detecting-tail-truncation-after-a-checkpoint)).
 
 ## Architecture
 
@@ -248,7 +368,7 @@ existing envelopes without changing `encryption_mode`.
 
 The rest of this section describes v1, because a database created before the
 split still uses it and the migration path has to be documented. For how v2
-and v3 actually work, see [Per-record sealing](#per-record-sealing-the-application-cannot-read-what-it-collects-when-disclosure-is-separate)
+and v3 actually work, see [Per-record sealing](#per-record-sealing-the-application-cannot-decrypt-stored-observations-when-disclosure-is-separate)
 and [Running the service separately](#running-the-service-separately-stage-3).
 
 ### Legacy v1 encryption architecture
@@ -386,7 +506,7 @@ altered afterwards.
 (`JUSTIKEY_REQUIRE_SIGNED_APPROVALS=0` to bridge a migration; re-approve
 outstanding authorizations). A wrong signature is refused either way.
 
-## Per-record sealing: the application cannot read what it collects (when disclosure is separate)
+## Per-record sealing: the application cannot decrypt stored observations (when disclosure is separate)
 
 That claim holds only when the disclosure service runs as its own process
 (`JUSTIKEY_DISCLOSURE_URL` is set; see [Running the service separately](#running-the-service-separately-stage-3)).
@@ -551,7 +671,7 @@ than producing a store that verifies clean and can never be searched again.
 Standing up the service is not an optional hardening step here; it is what
 makes the last two steps possible.
 
-## Proof of presence: an approval is not a bearer token
+## Proof of presence: a stored approval is not enough when a requester key is enrolled
 
 Through stage 3 the disclosure service checks that an approval is genuine,
 unexpired, in scope and within its count. Every one of those is equally true
@@ -737,8 +857,8 @@ vsock; `--attestation-file` goes to KMS as `Recipient`, so the secret is
 encrypted to the enclave and the parent never sees it, and the key policy can
 require the enclave measurement. `GET /publickey` reports `"attested"`, and an
 unattested custodian prints a startup notice saying plainly that the
-configuration does not meet the objective — a development setup should not be
-able to pass for a production one.
+configuration does not meet the objective — a development setup should not
+be mistaken for an attested lab enclave.
 
 ### The scope-token oracle, and why `/index` had to change
 
@@ -762,12 +882,12 @@ needs both the ingest capability (on a host holding no archive) and the
 archive (which has no such capability). See
 [threat-model.md](docs/threat-model.md) finding 7.
 
-### Transport: vsock in production
+### Transport: vsock in a lab Nitro enclave
 
 ```
 CustodianClient
     ├── HttpTransport     development and process tests
-    └── VsockTransport    Nitro production
+    └── VsockTransport    lab Nitro enclave
 ```
 
 vsock is the only channel between an enclave and its parent, and the enclave
@@ -810,10 +930,13 @@ its memory. `CiphertextForRecipient` is a CMS `EnvelopedData` (RFC 5652) —
 RSA-OAEP-SHA-256 over a content key, AES-256-CBC content — and the stand-in
 produces genuine DER so the parser is tested against the real format.
 
-**Deploying it:** [nitro-deployment-runbook.md](docs/nitro-deployment-runbook.md)
-covers the parent instance, the EIF build and its PCR measurements, the KMS
-key policy pinned to `kms:RecipientAttestation:ImageSha384`, vsock-proxy, a
-twelve-test acceptance suite, and the production migration sequence.
+**Lab notes, not a production guide:**
+[nitro-deployment-runbook.md](docs/nitro-deployment-runbook.md) records how
+the custodian was exercised against AWS Nitro Enclaves in a lab setting
+(parent instance, EIF build and PCR measurements, the KMS key policy
+pinned to `kms:RecipientAttestation:ImageSha384`, vsock-proxy, a
+twelve-test acceptance suite, and a migration sequence). It is not a claim
+that Justi-key is ready to run with real plate data.
 
 Five of those tests — parent calls KMS directly, no `Recipient`, modified
 EIF, wrong PCR, and `SharedSecret` empty on an attested response — **have no
@@ -858,10 +981,11 @@ architecture. These were previously human expectations only:
 | Lockout duration | `JUSTIKEY_LOCKOUT_SECONDS` | 900 |
 | Observation retention | `JUSTIKEY_RETENTION_DAYS` | 365 days |
 
-**Scope breadth.** A request spanning years is refused before anyone can
-approve it, and the limit is re-checked at disclosure time -- a check applied
-only at creation could be bypassed by any path that edits an authorization
-afterwards.
+**Scope breadth.** A request wider than the default **90 days** (or
+spanning years) is refused before anyone can approve it, and the limit is
+re-checked at disclosure time -- a check applied only at creation could be
+bypassed by any path that edits an authorization afterwards. Ninety days
+is a cap, not a tight investigative window.
 
 **Disclosure cap.** One approval no longer authorizes unlimited re-querying
 inside its window — and the count that enforces that is kept by the
@@ -899,7 +1023,7 @@ entries outlive the data they describe.
 
 ```bash
 python3 scripts/enforce_retention.py --db justikey.db            # dry run
-python3 scripts/enforce_retention.py --db justikey.db --apply    # from cron
+python3 scripts/enforce_retention.py --db justikey.db --apply    # you must run this; nothing schedules it
 ```
 
 ## Integrating other LPR systems
@@ -1053,7 +1177,7 @@ device flush a backlog after an outage.
 
 Several commercial ALPR networks expose *search* APIs, and "let investigators
 query them from JustiKey too" is the obvious next feature. Built naively it
-would destroy the product.
+would undo the access-control claim this prototype is exploring.
 
 Every control here — the warrant record, the second approver, the plate and
 time scope, the audit entry — governs the local event store. An outbound
@@ -1080,7 +1204,7 @@ None of this is implemented. It is written down because the safe design and
 the naive one look similar at the API layer and diverge completely in what
 they permit.
 
-## Building our own cameras
+## The lab edge agent (not a camera product)
 
 The edge agent (`scripts/edge_agent.py`) is the device-side half, and it runs
 today:
@@ -1102,15 +1226,22 @@ camera. `--recognizer command` shells out to any engine and parses its output
 (JSON or `PLATE,CONFIDENCE` lines). Swapping engines never touches JustiKey.
 
 The device holds no policy, answers no queries, and keeps no history beyond
-its send buffer. A stolen camera yields almost nothing: its credential is
-revocable on its own, and it cannot search anything. Prefer `--delete-after`
-in the field — the frame is more sensitive than the plate read.
+its send buffer. Its credential is revocable on its own, and it cannot
+search the archive. The send buffer is still plaintext plates, though, and
+the agent posts them to `/ingest` in the clear — see
+[Known limitations](#known-limitations-of-this-prototype) and
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Prefer `--delete-after` in
+the lab — the frame is more sensitive than the plate read.
 
-### What building the hardware actually involves
+### What camera hardware would involve (lab notes)
 
-The honest split: the integration and privacy work above is done, and the
-recognition work is a genuine, separate engineering effort. The hard parts
-are optics and ML, not the JustiKey interface.
+The honest split: the agent can already watch a directory, buffer frames,
+and flush observations — but it still posts plates in plaintext over HTTP,
+keeps a plaintext disk buffer, and does not use the signed-ingest helper
+it imports (`signed_headers`). That privacy work is **not** done.
+Recognition and optics are a genuine, separate engineering effort, and
+this prototype has not been tested against real cameras. The hard parts
+of a real camera would be optics and ML, not the JustiKey interface.
 
 - **Optics dominate.** Plates are retroreflective, so IR illumination and a
   matched IR-pass filter matter more than sensor megapixels. A short exposure
@@ -1123,33 +1254,36 @@ are optics and ML, not the JustiKey interface.
 - **Recognition.** Plate detection then OCR, as two stages. Accuracy is an
   iterative grind against motion blur, skew, weather, night glare, and
   regional plate formats — not a one-time integration.
-- **Licensing.** Check the license of any engine before it ships in a
-  product; some well-known ALPR engines are AGPL, which has real
-  implications for a commercial deployment.
+- **Licensing.** Check the license of any engine before you bundle it into
+  something you distribute; some well-known ALPR engines are AGPL.
 - **Field reality.** Mounting angle, enclosure heat, lens cleaning, and power
   determine real-world accuracy at least as much as the model does.
 
-A sensible order is: prove the pipeline end-to-end with the stub recognizer
-(done), swap in an off-the-shelf engine behind `--recognizer command` and
-measure accuracy on real footage from the intended mounting position, and
-only then decide whether custom hardware and a custom model earn their cost.
-Nothing above that line requires custom hardware, and the JustiKey interface
-does not change when you cross it.
+A sensible lab order is: prove the pipeline end-to-end with the stub
+recognizer (this is what the repo does today), swap in an off-the-shelf
+engine behind `--recognizer command` and measure accuracy on footage you
+are authorized to use, and only then decide whether custom hardware and a
+custom model are worth considering. None of that makes this prototype a
+camera product.
 
-### Core principle: collection is not access
+### Collection is continuous; access is locked after ingest
 
 Sensors (or the simulator) authenticate with an API key and POST
-observations to `/ingest`. That's it — ingestion never makes a plate
-searchable by itself. The dashboard shows only aggregate counts (total
-events, pending/active authorizations); there is no page that lists plate
-history.
+observations to `/ingest`. Ingestion never makes a plate searchable by
+itself, but the prototype still collects continuously — the lock is on
+access after ingest, not on collection. The dashboard shows only aggregate
+counts (total events, pending/active authorizations); there is no page
+that lists plate history.
 
 ### Two-person authorization
 
-`models.approve_authorization()` and the `/authorizations/<id>/approve`
-route both hard-block a user approving their own request
-(`requested_by == approver_id`) — this is enforced in the data layer, not
-just hidden in the UI, and is covered by `tests/test_policy.py`.
+"Two-person" means a second, distinct login. `models.approve_authorization()`
+and the `/authorizations/<id>/approve` route both hard-block a user
+approving their own request (`requested_by == approver_id`) — this is
+enforced in the data layer, not just hidden in the UI, and is covered by
+`tests/test_policy.py`. The check does not prove a second human was
+involved: one person who holds both passwords, or an operator who can
+create both accounts, satisfies it.
 
 ### Strong authentication
 
@@ -1162,12 +1296,17 @@ just hidden in the UI, and is covered by `tests/test_policy.py`.
 - Random 256-bit session tokens; only a SHA-256 hash of the token is
   stored server-side.
 - HttpOnly, `SameSite=Lax` session cookies (add `JUSTIKEY_COOKIE_SECURE=1`
-  when serving over HTTPS in a real deployment).
+  when serving over HTTPS).
 - CSRF tokens bound to the session, required on every state-changing POST.
 - `Cache-Control: no-store` on every response, so disclosed records are
   never written to a browser or proxy cache.
 
 ### Narrowly scoped disclosure
+
+"Narrow" means one plate and a time window, with software caps of **90
+days** and **25 disclosures** per approval (see
+[Limits enforced in software, not policy](#limits-enforced-in-software-not-policy)).
+Those are the defaults, not a smaller operational practice.
 
 Every search re-checks all conditions at request time
 (`justikey/policy.py`): the authorization exists, belongs to the requester,
@@ -1204,7 +1343,7 @@ the ledger exists to keep. Verification also checks for sequence gaps, not
 just hash continuity, since removing a whole entry leaves the remaining
 links internally consistent.
 
-### External anchoring: closing the tail-truncation gap
+### External anchoring: detecting tail truncation after a checkpoint
 
 A hash chain proves no entry was *modified*, but not that none was *removed
 from the end*. Deleting the newest entries leaves a shorter chain that
@@ -1212,10 +1351,12 @@ still verifies perfectly — so the record an attacker most wants to erase,
 the one covering what they just did, is exactly the one the chain alone
 cannot protect.
 
-Anchoring closes that gap by periodically publishing a signed checkpoint of
-the chain head (`justikey/anchor.py`). Verification then compares the ledger
-against the highest checkpoint: a ledger shorter than something already
-witnessed proves entries were deleted.
+Anchoring makes truncation *after a published checkpoint* detectable, by
+periodically publishing a signed checkpoint of the chain head
+(`justikey/anchor.py`). Verification then compares the ledger against the
+highest checkpoint: a ledger shorter than something already witnessed
+proves entries were deleted. It does not close the gap: entries written
+since the last checkpoint can still be removed without contradiction.
 
 Each checkpoint carries two values. `hash` is a plain SHA-256 over its
 fields, so anyone can check that checkpoints link together and match the
@@ -1289,71 +1430,15 @@ fails signature verification, and the witness proves the deletion.
 undetected, it does not reduce it to zero. Entries written since the last
 checkpoint are still truncatable without contradiction, so the interval sets
 the exposure window. Shorten it, and treat the audit page's "entries since
-last checkpoint" figure as the live measure of that gap. Production should
-additionally use asymmetric signatures (so verifiers need only a public key)
-and anchor to WORM storage or a public transparency log.
+last checkpoint" figure as the live measure of that gap. Leaving the lab
+would additionally require asymmetric signatures (so verifiers need only a
+public key) and an anchor on WORM storage or a public transparency log.
 
 ## Running the tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
-
-## Known limitations of this prototype
-
-This is a lab prototype, not a deployable system. Read
-[docs/threat-model.md](docs/threat-model.md) alongside this list — it states
-what the architecture does and does not defend against, including the
-residuals that survive every control here.
-
-**Not implemented, and needed before real plate data:**
-
-- **The WebAuthn browser ceremonies.** Assertion verification, the custody
-  layer and credential enrolment are built and tested; the registration and
-  assertion pages that would let a user enrol and use a security key through
-  the web interface are not. Hardware custody works today only for a
-  deployment that obtains the registration values by other means.
-- **The disclosure key in hardware.** It is a file the service reads into
-  memory. An HSM or KMS that performs the key agreement itself, and re-checks
-  scope before doing so, is the next concentration of risk to break up
-  (threat-model finding 2).
-- **mTLS or device-identity authentication for sensor ingest.** Sensors
-  authenticate with per-source bearer or HMAC credentials, not device
-  identity.
-- **Enterprise identity** — FIDO2/WebAuthn, CAC/PIV, or an IdP — in place of
-  local accounts with TOTP.
-- **Cryptographically signed warrant documents.** The legal authority is a
-  text field an approver attests to; it is not itself verifiable.
-- **Asymmetric anchor signatures and WORM or transparency-log anchoring.**
-  The prototype ships HMAC checkpoints plus an independent witness, so a
-  party holding the anchor key can forge checkpoints.
-- **Ingest rate limiting.** Login throttling exists; the ingest endpoints
-  have none, so a caller with a bad credential can still drive audit writes.
-- **Legal holds, multi-tenancy, intrusion monitoring, and incident-response
-  tooling.**
-- **A durable job to prune spent TOTP records.** Sessions are purged
-  opportunistically at login; `used_totp` rows accumulate.
-
-**Implemented, but read the caveat:**
-
-- **Proof of presence.** The requester signs each disclosure, so a stored
-  approval is no longer enough on its own. With a software key the attacker's
-  window narrows to moments the requester is actually working rather than
-  closing entirely. With hardware it would close — a WebAuthn authenticator
-  never exports its private key — but the browser registration and assertion
-  ceremonies are not implemented, so the web interface today collects the
-  requester's password and signs with a software key. See the WebAuthn bullet
-  under **Not implemented** above.
-
-- **Keys outside the database.** Data, index, anchor and disclosure keys can
-  all be supplied from a secrets manager, and under v3 the disclosure and
-  index keys live in a separate service. The development fallback writes a
-  key file beside the database and says so on stderr every time.
-- **Retention.** `scripts/enforce_retention.py` deletes observations past
-  their window and audits the purge, but nothing schedules it for you.
-- **Login lockout.** Accounts lock after repeated failures and the lockout is
-  audited. It is per-username, so it does not stop password spraying across
-  many accounts.
 
 ## License
 
