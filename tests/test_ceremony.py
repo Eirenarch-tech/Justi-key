@@ -345,7 +345,7 @@ class TestTheWholeCeremonyRemote(CeremonyTest):
             now = timeutil.now()
             auth_id = models.create_authorization(
                 conn, "CASE-9", "Warrant 9", "Investigation", "ABC007",
-                timeutil.to_canonical(now - timedelta(days=30)),
+                timeutil.to_canonical(now - timedelta(days=10)),
                 timeutil.to_canonical(now), requester["id"])
             helpers.approve_signed(conn, auth_id, approver["id"], password="pw")
             allowed, reason, events = policy.evaluate_disclosure(

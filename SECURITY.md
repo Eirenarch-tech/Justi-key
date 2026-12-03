@@ -59,6 +59,6 @@ authorizes:
 - any activity that is illegal in your jurisdiction.
 
 See [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md) for what is in and out
-of scope, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) plus
+of scope, and [docs/camera-threat-model.md](docs/camera-threat-model.md) plus
 [docs/threat-model.md](docs/threat-model.md) for residuals we already know
 about.

@@ -17,6 +17,11 @@ from justikey.confidence import (
 
 from tests.helpers import approve_signed
 
+def _accept(*args, **kwargs):
+    """Ingest as a verified signing source: its agreement_count is believed."""
+    return models.accept_observations(*args, agreement_trusted=True, **kwargs)
+
+
 
 class ThresholdPolicyTest(unittest.TestCase):
     def setUp(self):
@@ -147,7 +152,7 @@ class IngestFilterTest(unittest.TestCase):
         return row
 
     def test_a_high_certainty_agreed_read_is_stored(self):
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, self.source, [self._obs()])
         self.assertEqual(len(accepted), 1)
         self.assertEqual(malformed, [])
@@ -166,7 +171,7 @@ class IngestFilterTest(unittest.TestCase):
         # Missing key rather than confidence: None in _obs still sends the key
         batch[1] = {"plate": "MISS01", "captured_at": "2026-12-03T12:00:00+00:00",
                     "camera_id": "CAM-1", "agreement_count": 3}
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, self.source, batch)
         self.assertEqual(len(accepted), 1)
         self.assertEqual(models.count_events(self.conn), 1)
@@ -203,7 +208,7 @@ class IngestFilterTest(unittest.TestCase):
                 "camera": "C1", "score": 99, "agreement_count": 3, "site": "Gate"}
         drop = {"plate_number": "HIK002", "timestamp": "2026-12-03T12:01:00Z",
                 "camera": "C1", "score": 80, "agreement_count": 3, "site": "Gate"}
-        accepted, malformed, discarded = models.accept_observations(
+        accepted, malformed, discarded = _accept(
             self.conn, source, [keep, drop])
         self.assertEqual(malformed, [])
         self.assertEqual(len(accepted), 1)
@@ -219,7 +224,7 @@ class IngestFilterTest(unittest.TestCase):
 class AuditLogHasNoPlatesTest(IngestFilterTest):
     def test_ingest_discard_counters_do_not_carry_plate_text(self):
         from justikey import audit
-        models.accept_observations(self.conn, self.source, [
+        _accept(self.conn, self.source, [
             {"plate": "SECRET1", "captured_at": "2026-12-03T12:00:00+00:00",
              "camera_id": "CAM-1", "confidence": 0.4, "agreement_count": 3},
         ])

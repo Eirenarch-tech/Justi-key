@@ -197,10 +197,12 @@ def main():
     p.add_argument("display_name")
     p.add_argument("--adapter", default="justikey")
     p.add_argument("--operator", help="owning agency or vendor")
-    p.add_argument("--auth-mode", choices=("bearer", "hmac"), default="bearer",
+    p.add_argument("--auth-mode", choices=("bearer", "hmac"), default="hmac",
                    dest="auth_mode",
-                   help="bearer sends the key each request; hmac signs instead "
-                        "(recommended: adds replay protection)")
+                   help="hmac (default) signs each request, so a captured request "
+                        "cannot be replayed or edited. bearer sends the key every "
+                        "time and is refused by ingest unless "
+                        "JUSTIKEY_LAB_ALLOW_UNSIGNED_INGEST=1")
     p.add_argument("--confidence-field", help="payload field that holds the vendor score")
     p.add_argument("--confidence-scale", choices=("unit", "percent"),
                    help="unit is 0-1; percent is 0-100")

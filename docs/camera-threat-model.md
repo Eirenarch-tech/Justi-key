@@ -20,23 +20,27 @@ that network at all.
 
 **That claim is not true today.** Sealing happens in the application after
 a plaintext plate arrives at `/ingest`. Encrypting at the edge is planned
-and is not on `main`.
+(the plan is in [edge-transport.md](edge-transport.md)) and is not on `main`. What is on `main` is a hardened path *to* that point:
+signed requests, HTTPS off the box, and an encrypted send buffer.
 
 ## Residuals on the path today
 
-1. **Plaintext plates in flight and at ingest.** The edge agent buffers
-   observations as plaintext JSONL and flushes them to `POST /ingest`. A
-   compromised application, a debug log, or a packet capture of the ingest
-   path yields plates. The architecture threat model already distinguishes
-   "the application cannot decrypt stored observations" (true, when a
-   separate disclosure service holds the key) from "the application never
-   has access to the plate" (not true today).
+1. **Plaintext plates at ingest.** The server receives each plate in the
+   clear (over TLS if you configure it) and seals it on arrival. A
+   compromised application, a debug log, or a TLS-terminating proxy yields
+   plates. The architecture model in [threat-model.md](threat-model.md) distinguishes "the application
+   cannot decrypt stored observations" (true, when a separate disclosure
+   service holds the key) from "the application never has access to the
+   plate" (not true today).
 
-2. **Plaintext on the edge box.** The current send buffer is JSONL of
-   plates. A stolen or imaged box yields every read since the last
-   successful flush, and any frames not yet deleted. `--delete-after` is
-   recommended and optional. The recognizer also sees raw frames in
-   memory.
+2. **The edge box.** The send buffer is now encrypted at rest, with a key
+   kept outside the buffer file (environment variable or a key file, never
+   in the buffer). That protects a copied buffer file or a decommissioned
+   disk. It does **not** protect a box someone has running: they can read
+   the key, the device signing secret, and the recognizer's frames in
+   memory. If the key file sits beside the buffer (the development
+   fallback), a stolen disk gets both. `--delete-after` is recommended and
+   optional.
 
 3. **Plaintext video in flight, if you aim a generic IP camera at the
    agent.** Many RTSP or ONVIF deployments are unencrypted or weakly
@@ -51,14 +55,19 @@ and is not on `main`.
    VMS — the plate is readable on the wire and at the receiver before any
    Justi-key seal exists.
 
-5. **Credential theft and replay.** The agent's default flush authenticates
-   with a bearer `X-API-Key` over HTTP. That is a secret on the wire. HMAC
-   signed ingest already exists and is tested (timestamp, nonce, body
-   digest; replays and stale timestamps are refused; signing sources
-   cannot be downgraded to bearer), but the edge agent imports
-   `signed_headers` and never calls it, so it still cannot talk to a
-   source configured for HMAC. Signed ingest is still not device
-   identity. mTLS or a TPM-held key is future work.
+5. **Credentials, replay, and the wire.** The edge agent now signs every
+   request (timestamp, nonce, body digest), and ingest refuses unsigned
+   requests by default, refuses replays and stale timestamps, and will not
+   let a signing source be downgraded to bearer. The agent refuses plain
+   HTTP to any non-loopback address and supports a private CA, a pinned
+   server public key, and optional mutual TLS. What remains: the signing
+   secret lives on the box and is as safe as that box; a signature proves
+   the sender holds the secret, not that it is a particular physical
+   device (a TPM-held device key is future work); and a lab override
+   (`JUSTIKEY_LAB_ALLOW_UNSIGNED_INGEST=1`) turns the default off. A
+   response lost after the server accepted a batch makes the agent resend
+   it under a fresh nonce, so duplicates are possible; observations do not
+   yet carry an idempotency key.
 
 6. **A second, unmanaged viewer.** If the same camera also streams to a
    VMS, a cloud ALPR service, or a vendor portal, encrypting the
@@ -68,10 +77,10 @@ and is not on `main`.
 
 7. **Stolen-device enumeration, once sealing moves to the edge.** If an
    edge box can compute blind indexes, or can seal in a way that lets it
-   probe the archive, a stolen unit becomes the enumeration attack already
-   described in [threat-model.md](threat-model.md). Device keys will need
-   to be revocable, unique, and unable to search or decrypt history. This
-   is an open design decision, not a solved control.
+   probe the archive, a stolen unit becomes the enumeration attack
+   described in [threat-model.md](threat-model.md) finding 1. Device keys will need to be revocable,
+   unique, and unable to search or decrypt history. This is an open design
+   decision, not a solved control.
 
 ## What even edge sealing will not solve
 

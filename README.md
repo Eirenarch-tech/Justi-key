@@ -19,7 +19,7 @@ identifiable records then stay locked until a request is created and
 self-approval is refused). The request names a legal authority, which in
 this prototype is a **free-text field an approver attests to, not a
 verifiable document**. Use is limited to one plate and a time window —
-"narrow" here means at most **90 days** and **25 disclosures** per
+"narrow" here means at most **14 days** and **5 disclosures** per
 approval, unless those defaults are changed — and every step is recorded
 in a tamper-evident audit ledger. A hash chain alone cannot detect
 deletion of the newest entries until they are checkpointed; an attacker
@@ -85,7 +85,7 @@ The story is covered by `tests/test_demo.py`, so it fails the build if any step 
 behaving as described. What the demo does **not** show is as important: the disclosure
 key still lives in a file the service reads (see
 [docs/threat-model.md](docs/threat-model.md) and
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)), there is no real
+[docs/camera-threat-model.md](docs/camera-threat-model.md)), there is no real
 plate recognition (the edge agent ships with a stub), and the WebAuthn browser
 ceremonies are not built.
 
@@ -93,27 +93,37 @@ ceremonies are not built.
 
 This is a lab prototype, not a deployable system. Read
 [docs/threat-model.md](docs/threat-model.md) and
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) alongside this list — they
+[docs/camera-threat-model.md](docs/camera-threat-model.md) alongside this list — they
 state what the architecture does and does not defend against, including
 the residuals that survive every control here. A shorter researcher-facing
 list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
 
 **Particularly relevant for reviewers of the camera path:**
 
-- **Plates leave the edge in plaintext today.** The edge agent buffers
-  observations as plaintext JSONL and POSTs them to `/ingest`, by default
-  over plain HTTP. `signed_headers` is imported in the agent but not used,
-  so the agent cannot talk to a source configured for HMAC signed ingest.
-  Sealing happens in the application after the plate arrives. Encrypting
-  plates at the edge, before they travel, is planned and is not on `main`
-  yet. A packet capture of the ingest path, a debug log, or a stolen send
-  buffer therefore yields plate text.
+- **Plates still leave the edge unsealed.** The edge agent now signs every
+  request, refuses plain HTTP to any non-loopback address, can pin the
+  server's key, and keeps its send buffer encrypted with a key outside the
+  buffer file (see [Edge transport and retention hardening](#edge-transport-and-retention-hardening)).
+  But the plate itself is still sent in the clear inside that TLS session,
+  and the server seals it on arrival. Sealing plates to the disclosure key
+  at the edge, before they travel, is planned and is not on `main` yet. A
+  compromised application, a TLS-terminating proxy, or a debug log on the
+  server therefore yields plate text, and so does someone who has the
+  running edge box (they can read the buffer key and the signing secret).
 - **`camera_id` and `captured_at` stay plaintext** on stored observations.
   They are needed to filter and operate the system, and they are not
   sealed.
 - **This prototype has not been tested against real cameras.** The edge
   agent ships with a stub recognizer. It is not a deployable access-control
   product and makes no compliance claim.
+- **Crop confirmation is not available on the key-custodian path.** With a
+  separate key custodian configured, `disclose_crop` raises and the crop
+  stays sealed rather than opening by a less safe route. Visual
+  confirmation therefore works only with the in-process or remote
+  disclosure service, not with the stage-5 custodian.
+- **`agreement_count` is sender-asserted.** The server believes it only from
+  a signed, registered source and ignores it otherwise; it cannot count
+  the frames itself. A compromised signing device can claim any agreement.
 
 **On authorization, scope, and retention:**
 
@@ -122,13 +132,17 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   passwords, or an operator who can create both accounts.
 - **Legal authority is a free-text field** an approver attests to. It is
   not a cryptographically signed or otherwise verifiable warrant document.
-- **"Narrow" scope is one plate and a time window, with defaults of 90
-  days and 25 disclosures per approval.** Those caps are real, and they
-  are also wide enough that a single approval can cover three months of
-  one plate's history.
-- **Retention defaults to 365 days.** `scripts/enforce_retention.py`
-  deletes observations past that window and audits the purge, but nothing
-  schedules it. Until you run it, observations remain.
+- **"Narrow" scope is one plate and a time window, with defaults of 14
+  days and 5 disclosures per approval.** Those caps are real and
+  configurable. A deployment that raises them can again cover months of
+  one plate's history with one approval.
+- **Retention defaults to 30 days.** The running server purges expired
+  observations hourly on its own, and `scripts/enforce_retention.py` does
+  the same from cron or a systemd timer (`docs/retention.md`). The purge
+  is audited. Both are off if you set the retention days to 0, and the
+  in-app job is off if you set `JUSTIKEY_RETENTION_INTERVAL=0`.
+  `camera_id` and `captured_at` are plaintext, so they are deleted on the
+  same schedule, not hidden in the meantime.
 
 **Not implemented, and needed before real plate data:**
 
@@ -141,9 +155,10 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   memory. An HSM or KMS that performs the key agreement itself, and re-checks
   scope before doing so, is the next concentration of risk to break up
   (threat-model finding 2).
-- **mTLS or device-identity authentication for sensor ingest.** Sensors
-  authenticate with per-source bearer or HMAC credentials, not device
-  identity.
+- **Hardware-bound device identity for sensor ingest.** Sensors sign with
+  a per-source HMAC secret, and mutual TLS is available, but neither is
+  bound to a physical device: a copied secret works anywhere. A TPM or
+  secure-element key is not built.
 - **Enterprise identity** — FIDO2/WebAuthn, CAC/PIV, or an IdP — in place of
   local accounts with TOTP.
 - **Asymmetric anchor signatures and WORM or transparency-log anchoring.**
@@ -188,9 +203,8 @@ third-party systems).
 - [Testing scope](docs/TESTING_SCOPE.md) — what is in and out of scope,
   how to spin up the demo, and known issues you should not re-report as
   new.
-- [Camera-to-Justi-key threat model](docs/THREAT_MODEL.md) — residuals on
-  the camera path, including that plates still leave the edge in
-  plaintext.
+- [Camera-to-Justi-key threat model](docs/camera-threat-model.md) — residuals on
+  the camera path, including that plates still leave the edge unsealed.
 - [Architecture threat model](docs/threat-model.md) — findings the test
   suite already measures.
 
@@ -201,8 +215,8 @@ separately, after the same venv install:
 
 ```bash
 python3 scripts/run_server.py --port 8080
-# in another terminal, after noting the API key the server printed:
-python3 scripts/simulator.py --api-key <printed-by-run_server> --count 30
+# in another terminal, after noting the key id and signing secret the server printed:
+python3 scripts/simulator.py --key-id demo-simulator --api-key <signing-secret> --count 30
 ```
 
 Open http://127.0.0.1:8080/login. The first `run_server.py` run prints the
@@ -972,20 +986,20 @@ architecture. These were previously human expectations only:
 
 | Control | Setting | Default |
 |---|---|---|
-| Maximum authorization time window | `JUSTIKEY_MAX_WINDOW_DAYS` | 90 days |
-| Disclosures per approval | `JUSTIKEY_MAX_DISCLOSURES` / `--max-disclosures` | 25 |
+| Maximum authorization time window | `JUSTIKEY_MAX_WINDOW_DAYS` | 14 days |
+| Disclosures per approval | `JUSTIKEY_MAX_DISCLOSURES` / `--max-disclosures` | 5 |
 | Proof-of-presence mode | `JUSTIKEY_PRESENCE_MODE` / `--presence-mode` | enrolled |
 | Proof-of-presence lifetime | `JUSTIKEY_PRESENCE_TTL` | 120s |
 | Roles needing hardware user verification | `JUSTIKEY_WEBAUTHN_REQUIRE_UV` | all |
 | Failed sign-ins before lockout | `JUSTIKEY_MAX_FAILED_LOGINS` | 5 |
 | Lockout duration | `JUSTIKEY_LOCKOUT_SECONDS` | 900 |
-| Observation retention | `JUSTIKEY_RETENTION_DAYS` | 365 days |
+| Observation retention | `JUSTIKEY_RETENTION_DAYS` | 30 days |
 
-**Scope breadth.** A request wider than the default **90 days** (or
+**Scope breadth.** A request wider than the default **14 days** (or
 spanning years) is refused before anyone can approve it, and the limit is
 re-checked at disclosure time -- a check applied only at creation could be
-bypassed by any path that edits an authorization afterwards. Ninety days
-is a cap, not a tight investigative window.
+bypassed by any path that edits an authorization afterwards. Fourteen days
+is a cap, not a tight investigative window, and a deployment can raise it.
 
 **Disclosure cap.** One approval no longer authorizes unlimited re-querying
 inside its window — and the count that enforces that is kept by the
@@ -995,8 +1009,8 @@ row, so it can replay a genuine signed approval straight at `/disclose` and
 never run its own check. The service claims a use from
 `disclosure.UsageStore` — keyed by the approval's nonce, inside a
 `BEGIN IMMEDIATE` transaction, in its own database — before it opens
-anything, so attempt 26 is refused whatever the caller says about the first
-25, restarts do not reset the count, and concurrent requests cannot both slip
+anything, so the sixth attempt (with the default cap of 5) is refused whatever the
+caller says about the first five, restarts do not reset the count, and concurrent requests cannot both slip
 past the last slot. The application keeps its own count too, but only so the
 honest path can refuse early with a specific message.
 
@@ -1023,8 +1037,12 @@ entries outlive the data they describe.
 
 ```bash
 python3 scripts/enforce_retention.py --db justikey.db            # dry run
-python3 scripts/enforce_retention.py --db justikey.db --apply    # you must run this; nothing schedules it
+python3 scripts/enforce_retention.py --db justikey.db --apply    # delete now
 ```
+
+The default is 30 days. The server also runs this itself every hour
+(`JUSTIKEY_RETENTION_INTERVAL`), and `docs/retention.md` has a crontab line
+and a systemd timer for deployments that prefer their own scheduler.
 
 ## Integrating other LPR systems
 
@@ -1099,7 +1117,7 @@ A common harm of ALPR is that a low-certainty or unstable read of someone
 else's plate leads to that person being stopped or questioned. JustiKey
 drops those reads instead of storing them.
 
-**Defaults (the highest standard this prototype will apply):**
+**Defaults:**
 
 - Minimum confidence **0.98**. The floor is **0.96**: you cannot configure a
   lower threshold unless `JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1` is set
@@ -1110,16 +1128,28 @@ drops those reads instead of storing them.
 - Multi-read agreement of **3** consecutive high-certainty reads of the
   same plate string before the edge agent emits an observation. The floor
   is **2** (the minimum that is still agreement). A single read is not
-  accepted without the lab override.
+  accepted without the lab override. **The agreement count is
+  sender-asserted.** The server sees one read at a time and cannot count the
+  frames behind it, so `/ingest` believes an `agreement_count` only from a
+  registered source that authenticated with a verified signed request. On
+  any other path (a bearer key, an unsigned lab request) the number is
+  ignored, the read counts as one, and it is discarded. A signing source
+  that lies about agreement is still believed: the signature proves who
+  sent it, not that the frames existed.
 - A missing or unparseable score is treated as low certainty and discarded.
   The adapter no longer invents a default of 0.9.
 - Every disclosed match is marked **unverified** until a person records a
   visual confirmation against the sealed plate-region crop, when one was
   stored. That confirmation is an attestation that someone compared the
   read to the crop, not a finding of guilt or identity. JustiKey does not
-  decide guilt, and no action should be taken on an unverified or rejected
-  match. A rejection marks the read as a misread and keeps it out of any
-  later action.
+  decide guilt, and no action should be taken on an unverified match. Until a reviewer
+  confirms, the disclosure page shows the plate, time and confidence (what
+  the reviewer needs to compare with the crop) but **withholds camera,
+  location and source**. A rejection marks the read as a misread and
+  **excludes it from every later disclosure result** (it is counted, not
+  shown). This is enforced in the disclosure results page; there is no
+  other export path in this prototype. It does not stop a person who
+  copies the plate and time down by hand.
 
 The filter runs at the edge agent **and** at `POST /ingest`, including
 third-party ALPR feeds. A per-source mapping names which payload field
@@ -1210,7 +1240,8 @@ The edge agent (`scripts/edge_agent.py`) is the device-side half, and it runs
 today:
 
 ```bash
-python3 scripts/edge_agent.py --api-key KEY --watch ./captures \
+python3 scripts/edge_agent.py --url https://justikey.example --key-id gate-north \
+    --api-key SIGNING_SECRET --ca-file ca.pem --watch ./captures \
     --camera-id gate-north-01 --delete-after
 ```
 
@@ -1227,18 +1258,44 @@ camera. `--recognizer command` shells out to any engine and parses its output
 
 The device holds no policy, answers no queries, and keeps no history beyond
 its send buffer. Its credential is revocable on its own, and it cannot
-search the archive. The send buffer is still plaintext plates, though, and
-the agent posts them to `/ingest` in the clear — see
-[Known limitations](#known-limitations-of-this-prototype) and
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Prefer `--delete-after` in
-the lab — the frame is more sensitive than the plate read.
+search the archive. The send buffer is encrypted at rest, but the plate is
+still sent unsealed inside TLS and sealed by the server on arrival — see
+[Known limitations](#known-limitations-of-this-prototype),
+[Edge transport and retention hardening](#edge-transport-and-retention-hardening),
+and [docs/camera-threat-model.md](docs/camera-threat-model.md). Prefer `--delete-after`
+in the lab — the frame is more sensitive than the plate read.
+
+### Edge transport and retention hardening
+
+What the edge-to-server path does now, and what it still does not do. The
+full detail, with commands, is in [docs/edge-transport.md](docs/edge-transport.md)
+and [docs/retention.md](docs/retention.md).
+
+- **Every request is signed.** The agent signs a timestamp, a fresh nonce,
+  and the body with the device's signing secret; the secret is never sent.
+  Ingest **refuses unsigned requests by default** and refuses replays, edited
+  bodies, and stale timestamps. `JUSTIKEY_LAB_ALLOW_UNSIGNED_INGEST=1` turns
+  that off for an old lab sensor; new sources default to signing.
+- **HTTPS off the box.** The agent refuses `http://` to anything that is not
+  loopback. `--ca-file` trusts a private CA, `--pin-sha256` pins the server's
+  public key, and `--client-cert`/`--client-key` add mutual TLS (the server
+  takes `--tls-cert`, `--tls-key`, `--client-ca`). A certificate or pin
+  failure holds the data and sends nothing.
+- **Encrypted send buffer.** Buffered observations are AES-256-GCM
+  encrypted, with the key in `JUSTIKEY_EDGE_BUFFER_KEY` or a separate key
+  file, never in the buffer. Unsent observations older than 72 hours are
+  discarded.
+- **Not done.** Plates are not sealed at the edge, so the server still sees
+  each plate on arrival. A signing secret is not hardware-bound. A response
+  lost after the server accepted a batch can cause a duplicate on resend.
+  See [docs/camera-threat-model.md](docs/camera-threat-model.md).
 
 ### What camera hardware would involve (lab notes)
 
-The honest split: the agent can already watch a directory, buffer frames,
-and flush observations — but it still posts plates in plaintext over HTTP,
-keeps a plaintext disk buffer, and does not use the signed-ingest helper
-it imports (`signed_headers`). That privacy work is **not** done.
+The honest split: the agent can already watch a directory, buffer
+observations, and flush them signed over HTTPS with an encrypted buffer —
+but it still sends each plate unsealed inside that session, and the signing
+secret is not bound to hardware. That privacy work is **not** done.
 Recognition and optics are a genuine, separate engineering effort, and
 this prototype has not been tested against real cameras. The hard parts
 of a real camera would be optics and ML, not the JustiKey interface.
@@ -1260,7 +1317,9 @@ of a real camera would be optics and ML, not the JustiKey interface.
   determine real-world accuracy at least as much as the model does.
 
 A sensible lab order is: prove the pipeline end-to-end with the stub
-recognizer (this is what the repo does today), swap in an off-the-shelf
+recognizer (this is what the repo does today; the default stub emits one
+synthetic plate at 0.995 in every frame, so any three frames produce a
+read, and `--stub-mode varied` shows the filters dropping reads instead), swap in an off-the-shelf
 engine behind `--recognizer command` and measure accuracy on footage you
 are authorized to use, and only then decide whether custom hardware and a
 custom model are worth considering. None of that makes this prototype a
@@ -1303,8 +1362,8 @@ create both accounts, satisfies it.
 
 ### Narrowly scoped disclosure
 
-"Narrow" means one plate and a time window, with software caps of **90
-days** and **25 disclosures** per approval (see
+"Narrow" means one plate and a time window, with software caps of **14
+days** and **5 disclosures** per approval (see
 [Limits enforced in software, not policy](#limits-enforced-in-software-not-policy)).
 Those are the defaults, not a smaller operational practice.
 
