@@ -185,6 +185,7 @@ scripts/
   witness_server.py independent witness holding its own copy of checkpoints
   manage_sources.py register, rotate, suspend, and revoke sensor feeds
   edge_agent.py     device-side recognition with store-and-forward buffering
+  audit_confidence.py  review a third-party ALPR CSV/JSON export and discard low-certainty reads
   encrypt_store.py  migrate a plaintext database to encryption at rest
   enforce_retention.py delete observations past their retention period
   seal_store.py     migration ceremonies: v1 -> v3, and the v3 -> v4 reseal
@@ -953,7 +954,8 @@ translates it. Three ship today:
 Adapters normalize the things that silently corrupt a scoped search:
 timestamps become one fixed-width UTC form regardless of epoch-millis, `Z`
 suffix, or offset; confidence becomes 0.0–1.0 whether the vendor sent a
-fraction or a percentage. For `nested_results_v1`, only the winning candidate
+fraction or a percentage, and a missing or unparseable score is left blank
+so ingest can drop it as low certainty rather than inventing 0.9. For `nested_results_v1`, only the winning candidate
 is stored — keeping rejected guesses about a vehicle would widen the
 protected record for no investigative benefit.
 
@@ -965,6 +967,79 @@ generic adapters model the payload shapes that dominate in practice. A real
 vendor adapter needs that vendor's specification and captured sample
 payloads, and should ship with fixtures of those samples in the test suite.
 Add one with `@adapter("name")` and set the source's `adapter` column.
+
+
+### Misread protection
+
+A common harm of ALPR is that a low-certainty or unstable read of someone
+else's plate leads to that person being stopped or questioned. JustiKey
+drops those reads instead of storing them.
+
+**Defaults (the highest standard this prototype will apply):**
+
+- Minimum confidence **0.98**. The floor is **0.96**: you cannot configure a
+  lower threshold unless `JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1` is set
+  explicitly. 0.90 and below is the band where character substitutions
+  (O/0, B/8, 1/I) commonly appear; the floor sits above that band. The
+  default is stricter still, because many engines will emit 0.98 and we
+  would rather drop a true read than store a look-alike.
+- Multi-read agreement of **3** consecutive high-certainty reads of the
+  same plate string before the edge agent emits an observation. The floor
+  is **2** (the minimum that is still agreement). A single read is not
+  accepted without the lab override.
+- A missing or unparseable score is treated as low certainty and discarded.
+  The adapter no longer invents a default of 0.9.
+- Every disclosed match is marked **unverified** until a person records a
+  visual confirmation against the sealed plate-region crop, when one was
+  stored. That confirmation is an attestation that someone compared the
+  read to the crop, not a finding of guilt or identity. JustiKey does not
+  decide guilt, and no action should be taken on an unverified or rejected
+  match. A rejection marks the read as a misread and keeps it out of any
+  later action.
+
+The filter runs at the edge agent **and** at `POST /ingest`, including
+third-party ALPR feeds. A per-source mapping names which payload field
+holds the score, whether it is a 0–1 unit or a 0–100 percentage, and a
+per-source threshold that still cannot go below the floor. Discarded reads
+are counted per source in the dashboard and in the audit ledger; the
+ledger entry has no plate text, and the plate is never sealed or indexed.
+
+To review an export from another ALPR system without ingesting it:
+
+```bash
+python3 scripts/audit_confidence.py path/to/export.json
+python3 scripts/audit_confidence.py path/to/export.csv --field score --scale percent
+```
+
+The report is counts only. `--accepted-out` writes the rows that would be
+kept, if you want to ingest them later.
+
+**This reduces misreads; it cannot eliminate them.** Confidence scores are
+produced by the recognizer, are not calibrated probabilities, and are not
+comparable across engines. Agreement and a high threshold cut down
+transient OCR flicker and low-certainty look-alikes. They are not a
+guarantee that a stored plate is the vehicle that was there, and they do
+not make a disclosed match into evidence of guilt.
+
+**Scoped plate-region crop.** A tight crop of the plate, not a full frame
+and not a scene, may be stored with a high-certainty read so a reviewer
+can catch residual misreads that still pass the 0.98 threshold. The crop
+is sealed under the same disclosure key and record identity as the plate,
+in a separate envelope, so opening a disclosure does not also open the
+image. It is unsealed only after a two-person scoped disclosure, only on
+the confirmation step, and every view is written to the audit ledger
+(without the image bytes). It is deleted with the observation when
+retention runs. Third-party feeds may supply a crop optionally, under the
+same limits (PNG or JPEG, at most 400×160 px and 16 KiB, and a wide
+plate-like aspect ratio). An attached crop that exceeds those limits
+refuses the whole observation, so a full frame is not silently dropped
+while the plate is kept. If no crop is supplied, review is still against
+the disclosed text.
+
+This is a privacy tradeoff. Even a tight plate crop can show a sliver of
+the vehicle, a bumper sticker, or, if a feed sends a sloppy crop, more
+than a plate. Size and shape limits cannot prove a third-party image is
+only a plate. Raw frames and context images are still not accepted.
 
 ### Batch ingest and intermittent links
 

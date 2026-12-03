@@ -65,7 +65,7 @@ class TestWindowFilteringAcrossVendorFormats(unittest.TestCase):
             "2026-08-31 08:30:00",               # space separator
         ]
         for ts in self.vendor_timestamps:
-            models.insert_event(self.conn, "ABC123", ts, "CAM-1", 0.95, "Gate", "vendor")
+            models.insert_event(self.conn, "ABC123", ts, "CAM-1", 0.99, "Gate", "vendor", agreement_count=3)
 
         self.auth_id = models.create_authorization(
             self.conn, "CASE-1", "Warrant 1", "Investigation", "ABC123",
@@ -88,7 +88,7 @@ class TestWindowFilteringAcrossVendorFormats(unittest.TestCase):
         )
 
     def test_observation_outside_window_is_still_excluded(self):
-        models.insert_event(self.conn, "ABC123", "2026-09-01T00:00:01Z", "CAM-1", 0.9, "Gate", "vendor")
+        models.insert_event(self.conn, "ABC123", "2026-09-01T00:00:01Z", "CAM-1", 0.99, "Gate", "vendor", agreement_count=3)
         user = models.get_user_by_id(self.conn, self.requester_id)
         allowed, reason, events = policy.evaluate_disclosure(self.conn, self.auth_id, "ABC123", user)
         self.assertTrue(allowed, reason)

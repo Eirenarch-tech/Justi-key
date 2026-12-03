@@ -167,13 +167,17 @@ class RecordSealer:
         self.public_hex = public_hex
         self.key_id = kem.key_id(self.kem, self._public_raw)
 
-    def seal(self, fields, captured_at, camera_id, blind_index):
+    def seal(self, fields, captured_at, camera_id, blind_index, record_uid=None):
         """Seal protected fields, bound to the sighting they belong to.
+
+        `record_uid` is assigned if omitted. Pass the observation's uid when
+        sealing a plate crop so the crop is bound to the same sighting
+        identity as the plate and location.
 
         Returns a dict of the envelope's stored columns.
         """
         suite = kem.suite(self.kem)
-        record_uid = secrets.token_hex(16)
+        record_uid = record_uid or secrets.token_hex(16)
         aad = record_aad(self.key_id, record_uid, captured_at, camera_id, blind_index,
                          version=FORMAT_VERSION, kem_name=self.kem)
 

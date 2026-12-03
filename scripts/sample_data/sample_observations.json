@@ -1,5 +1,5 @@
 {
- "_comment": "Synthetic demo data. All plates are made up. minutes_ago is relative to when the demo runs.",
+ "_comment": "Synthetic demo data. All plates are made up. minutes_ago is relative to when the demo runs. Kept reads are at or above the default 0.98 threshold with three agreeing frames. Extra rows with missing, low, unparseable, or un-agreed scores are included so the ingest filter can discard them; they must never be stored.",
  "target_plate": "DEMO123",
  "observations": [
   {
@@ -7,196 +7,267 @@
    "plate": "ZAC096",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.88
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 151,
    "plate": "DOW717",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.98
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 149,
    "plate": "BRK482",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.93
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 148,
    "plate": "WPZ118",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.89
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 148,
    "plate": "TGB251",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.94
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 146,
    "plate": "HNE542",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.87
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 138,
    "plate": "DOW717",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.91
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 113,
    "plate": "KRS639",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.91
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 110,
    "plate": "LUY803",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.86
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 103,
    "plate": "QXT907",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.94
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 97,
    "plate": "LUY803",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.86
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 95,
    "plate": "DEMO123",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.97
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 84,
    "plate": "BRK482",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.98
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 63,
    "plate": "TGB251",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.86
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 61,
    "plate": "DEMO123",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.94
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 59,
    "plate": "ZAC096",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.94
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 56,
    "plate": "WPZ118",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.86
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 48,
    "plate": "KRS639",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.86
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 38,
    "plate": "FJH774",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.93
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 36,
    "plate": "VCD216",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.89
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 33,
    "plate": "DEMO123",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.91
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 26,
    "plate": "VCD216",
    "camera_id": "CAM-LOADING-DOCK",
    "location": "Loading Dock",
-   "confidence": 0.9
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 20,
    "plate": "MNL350",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.96
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 18,
    "plate": "HNE542",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.93
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 16,
    "plate": "FJH774",
    "camera_id": "CAM-NORTH-GATE",
    "location": "North Gate",
-   "confidence": 0.98
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 14,
    "plate": "QXT907",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.99
+   "confidence": 0.98,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 13,
    "plate": "MNL350",
    "camera_id": "CAM-MAIN-ENTRANCE",
    "location": "Main Entrance",
-   "confidence": 0.93
+   "confidence": 0.99,
+   "agreement_count": 3
   },
   {
    "minutes_ago": 12,
    "plate": "DEMO123",
    "camera_id": "CAM-SOUTH-LOT",
    "location": "South Lot",
-   "confidence": 0.96
+   "confidence": 0.99,
+   "agreement_count": 3
+  },
+  {
+   "minutes_ago": 90,
+   "plate": "DEMO128",
+   "camera_id": "CAM-NORTH-GATE",
+   "location": "North Gate",
+   "confidence": 0.81,
+   "_comment": "look-alike misread at low certainty; must be discarded"
+  },
+  {
+   "minutes_ago": 88,
+   "plate": "QXT907",
+   "camera_id": "CAM-SOUTH-LOT",
+   "location": "South Lot",
+   "confidence": 0.9,
+   "agreement_count": 3,
+   "_comment": "below the 0.98 default and the 0.96 floor"
+  },
+  {
+   "minutes_ago": 70,
+   "plate": "ZAC096",
+   "camera_id": "CAM-MAIN-ENTRANCE",
+   "location": "Main Entrance",
+   "agreement_count": 3,
+   "_comment": "missing confidence; treated as low certainty"
+  },
+  {
+   "minutes_ago": 50,
+   "plate": "BRK482",
+   "camera_id": "CAM-NORTH-GATE",
+   "location": "North Gate",
+   "confidence": 0.99,
+   "agreement_count": 1,
+   "_comment": "high score but only one read; agreement required"
+  },
+  {
+   "minutes_ago": 20,
+   "plate": "WPZ118",
+   "camera_id": "CAM-SOUTH-LOT",
+   "location": "South Lot",
+   "confidence": "n/a",
+   "agreement_count": 3,
+   "_comment": "unparseable score; treated as low certainty"
   }
  ]
 }

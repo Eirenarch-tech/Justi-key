@@ -62,6 +62,10 @@ WIRE_FIELDS = ("id", "record_uid", "seal_version", "seal_kem", "recipient_key_id
                "plate_index", "captured_at", "camera_id", "record_ct", "wrapped_key",
                "ephemeral_pub")
 
+# Crop ciphertext is not sent on /disclose, so opening the plate cannot also
+# open the image. /disclose-crop carries these extra fields only.
+CROP_WIRE_FIELDS = WIRE_FIELDS + ("crop_ct", "crop_wrapped_key", "crop_ephemeral_pub")
+
 
 class DisclosureError(RuntimeError):
     """Disclosure was refused."""
@@ -176,6 +180,21 @@ class UsageStore:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
+        finally:
+            conn.close()
+
+    def current_count(self, nonce):
+        """How many times this approval has already been spent. Does not increment."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT disclosure_count, expires_at FROM authorization_usage "
+                "WHERE nonce=?", (nonce,)).fetchone()
+            if row is None:
+                return 0
+            if timeutil.now_iso() > row["expires_at"]:
+                return 0
+            return row["disclosure_count"]
         finally:
             conn.close()
 
@@ -509,6 +528,53 @@ class DisclosureService:
                              "location": fields.get("location")})
         return revealed
 
+    def disclose_crop(self, row, statement, signature_hex, requester):
+        """Open only the plate-region crop for one already-disclosed sighting.
+
+        The approval must already have been used to disclose (count >= 1).
+        This call does not spend another use, and it does not return plate
+        or location. A key-custodian path is not implemented in this
+        prototype: the crop stays sealed rather than opening it less safely.
+        """
+        self.verify_approval(statement, signature_hex)
+        if statement["requester"] != requester:
+            raise DisclosureError("this approval belongs to another requester")
+        if self._custodian is not None:
+            raise DisclosureError(
+                "plate-crop opening is not available through a key custodian "
+                "in this prototype")
+        if self._usage is not None:
+            count = self._usage.current_count(statement["nonce"])
+            if count < 1:
+                raise DisclosureError(
+                    "the plate crop can be opened only after this approval "
+                    "has been used to disclose")
+        target_index = self.blind_index(statement["target_plate"])
+        window_start, window_end = statement["window_start"], statement["window_end"]
+        if row.get("plate_index") != target_index:
+            raise DisclosureError("this observation is outside the approved plate")
+        if not (window_start <= row.get("captured_at", "") <= window_end):
+            raise DisclosureError("this observation is outside the approved window")
+        if not row.get("crop_ct"):
+            return {"id": row["id"], "has_crop": False}
+        envelope = {
+            "record_uid": row["record_uid"],
+            "seal_version": row["seal_version"],
+            "seal_kem": row.get("seal_kem"),
+            "recipient_key_id": row["recipient_key_id"],
+            "record_ct": row["crop_ct"],
+            "wrapped_key": row["crop_wrapped_key"],
+            "ephemeral_pub": row["crop_ephemeral_pub"],
+        }
+        fields = self._opener.open(envelope, row["captured_at"], row["camera_id"],
+                                   row["plate_index"])
+        return {
+            "id": row["id"],
+            "has_crop": True,
+            "media_type": fields.get("media_type"),
+            "image_b64": fields.get("bytes"),
+        }
+
 
 # ---------------------------------------------------------------------------
 # Remote client
@@ -587,6 +653,16 @@ class RemoteDisclosureService:
             payload["presence_proof"] = proof
         result = self._post("/disclose", payload)
         return result.get("opened", [])
+
+    def disclose_crop(self, row, statement, signature_hex, requester):
+        payload = {
+            "row": {k: row.get(k) for k in CROP_WIRE_FIELDS},
+            "statement": statement,
+            "signature": signature_hex,
+            "requester": requester,
+        }
+        result = self._post("/disclose-crop", payload)
+        return result.get("crop") or result
 
 
 # ---------------------------------------------------------------------------

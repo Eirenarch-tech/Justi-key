@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 from urllib import error, request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _signing import signed_headers  # noqa: E402
+from justikey.crop import render_plate  # noqa: E402
 
 KNOWN_PLATES = ["ABC123", "JST2026", "CIV101"]
 CAMERAS = ["CAM-NORTH-GATE", "CAM-SOUTH-LOT", "CAM-MAIN-ENTRANCE", "CAM-LOADING-DOCK"]
@@ -32,13 +34,16 @@ def random_plate():
 def build_observation(forced_plate=None):
     idx = random.randrange(len(CAMERAS))
     plate = forced_plate or random.choice(KNOWN_PLATES + [random_plate() for _ in range(3)])
+    crop = render_plate(plate)
     return {
         "plate": plate,
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "camera_id": CAMERAS[idx],
-        "confidence": round(random.uniform(0.82, 0.99), 3),
+        "confidence": round(random.uniform(0.98, 0.99), 3),
         "location": LOCATIONS[idx],
         "source_id": "simulator-1",
+        "agreement_count": 3,
+        "plate_crop": crop.as_data_url(),
     }
 
 

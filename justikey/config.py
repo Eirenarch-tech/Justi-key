@@ -21,7 +21,10 @@ PBKDF2_ITERATIONS = int(os.environ.get("JUSTIKEY_PBKDF2_ITERATIONS", 200_000))
 SQLITE_BUSY_TIMEOUT_SECONDS = float(os.environ.get("JUSTIKEY_SQLITE_TIMEOUT", 10.0))
 
 # Largest request body accepted, for form posts and sensor observations alike.
-MAX_BODY_BYTES = int(os.environ.get("JUSTIKEY_MAX_BODY_BYTES", 64 * 1024))
+# 256 KiB leaves room for a short batch of tight plate-region crops (each
+# crop is capped at 16 KiB in justikey.crop). A full video frame still will
+# not fit, and must not.
+MAX_BODY_BYTES = int(os.environ.get("JUSTIKEY_MAX_BODY_BYTES", 256 * 1024))
 
 # Most observations one ingest request may carry. Edge devices reconnecting
 # after an outage flush buffered reads in batches.
@@ -200,3 +203,10 @@ INGEST_API_KEY_HEADER = "X-API-Key"
 
 SESSION_COOKIE_NAME = "jk_session"
 PENDING_COOKIE_NAME = "jk_pending"
+
+# --- Misread protection ----------------------------------------------------
+# Recognizer confidence is not a calibrated probability and depends on the
+# engine. Defaults live in justikey.confidence: 0.98 threshold (floor 0.96)
+# and 3 agreeing reads (floor 2). JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1 is
+# required to go below a floor. See justikey/confidence.py.
+

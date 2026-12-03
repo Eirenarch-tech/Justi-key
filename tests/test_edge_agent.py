@@ -115,8 +115,8 @@ class TestRecognizerOutputParsing(unittest.TestCase):
         self.assertEqual(agent._parse_recognizer_output("   \n  "), [])
         self.assertEqual(agent._parse_recognizer_output("{}"), [])
 
-    def test_missing_confidence_defaults_rather_than_failing(self):
-        self.assertEqual(agent._parse_recognizer_output("ABC123"), [("ABC123", 0.9)])
+    def test_missing_confidence_is_not_defaulted_to_a_high_score(self):
+        self.assertEqual(agent._parse_recognizer_output("ABC123"), [("ABC123", None)])
 
 
 class TestObserve(unittest.TestCase):
@@ -131,12 +131,14 @@ class TestObserve(unittest.TestCase):
 
     def test_low_confidence_reads_are_discarded(self):
         recognizer = lambda p: [("AAA111", 0.95), ("BBB222", 0.20)]  # noqa: E731
-        out = agent.observe(self.frame, recognizer, "cam", "loc", "src", min_confidence=0.5)
+        out, dropped = agent.observe(self.frame, recognizer, "cam", "loc", "src", min_confidence=0.5)
         self.assertEqual([o["plate"] for o in out], ["AAA111"])
+        self.assertEqual(dropped, 1)
 
     def test_observation_carries_the_frame_capture_time(self):
         os.utime(self.frame, (1_700_000_000, 1_700_000_000))
-        out = agent.observe(self.frame, agent.stub_recognizer, "cam", None, "src", 0.0)
+        out, dropped = agent.observe(self.frame, agent.stub_recognizer, "cam", None, "src", 0.0)
+        self.assertEqual(dropped, 0)
         self.assertTrue(out[0]["captured_at"].startswith("2023-11-"))
 
     def test_stub_recognizer_is_deterministic(self):

@@ -57,6 +57,10 @@ class TestConfidence(unittest.TestCase):
             with self.assertRaises(adapters.AdapterError):
                 adapters.normalize("justikey", {"plate": "A1", "confidence": bad})
 
+    def test_missing_confidence_is_left_blank_not_invented(self):
+        obs = adapters.normalize("justikey", {"plate": "A1"})
+        self.assertIsNone(obs["confidence"])
+
     def test_confidence_of_exactly_one_stays_one(self):
         obs = adapters.normalize("justikey", {"plate": "A1", "confidence": 1.0})
         self.assertEqual(obs["confidence"], 1.0)

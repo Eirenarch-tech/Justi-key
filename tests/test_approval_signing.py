@@ -27,9 +27,9 @@ class SignedApprovalTest(unittest.TestCase):
         self.approver_id = models.create_user(self.conn, "supervisor1", "pw", "approver")
         now = timeutil.now()
         models.insert_event(self.conn, "ABC123", timeutil.to_canonical(now - timedelta(hours=1)),
-                            "CAM-1", 0.95, "Gate", "sim")
+                            "CAM-1", 0.99, "Gate", "sim", agreement_count=3)
         models.insert_event(self.conn, "ZZZ999", timeutil.to_canonical(now - timedelta(hours=1)),
-                            "CAM-2", 0.95, "Lot", "sim")
+                            "CAM-2", 0.99, "Lot", "sim", agreement_count=3)
         self.auth_id = models.create_authorization(
             self.conn, "CASE-1", "Warrant 1", "Investigation", "ABC123",
             timeutil.to_canonical(now - timedelta(days=1)),

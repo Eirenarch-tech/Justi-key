@@ -42,7 +42,7 @@ class SealedDatabaseTest(unittest.TestCase):
     def add(self, plate="SECRET99", location="Elm Street Depot", offset_hours=1, camera="CAM-1"):
         return models.insert_event(
             self.conn, plate, timeutil.to_canonical(self.now - timedelta(hours=offset_hours)),
-            camera, 0.95, location, "claimed", source_ref=self.source)
+            camera, 0.99, location, "claimed", source_ref=self.source, agreement_count=3)
 
     def authorize(self, plate="SECRET99", days=1):
         auth_id = models.create_authorization(

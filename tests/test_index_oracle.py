@@ -132,7 +132,7 @@ class IndexOracleTest(unittest.TestCase):
             models.insert_event(
                 self.conn, plate,
                 timeutil.to_canonical(self.now - timedelta(hours=offset + 1)),
-                "CAM-1", 0.95, f"Depot {offset}", "claimed", source_ref=source)
+                "CAM-1", 0.99, f"Depot {offset}", "claimed", source_ref=source, agreement_count=3)
 
         self.module.STATE["custodian"] = custodian.Custodian(
             custodian.LocalAgreement(private_hex, kem.P256_ECDH),

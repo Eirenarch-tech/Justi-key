@@ -24,14 +24,11 @@ class TestPolicyEngine(unittest.TestCase):
 
         self.now = datetime.now(timezone.utc)
         models.insert_event(
-            self.conn, "ABC123", iso(self.now - timedelta(hours=1)), "CAM-1", 0.95, "North Gate", "sim"
-        )
+            self.conn, "ABC123", iso(self.now - timedelta(hours=1)), "CAM-1", 0.99, "North Gate", "sim", agreement_count=3)
         models.insert_event(
-            self.conn, "ABC123", iso(self.now - timedelta(days=5)), "CAM-1", 0.95, "North Gate", "sim"
-        )
+            self.conn, "ABC123", iso(self.now - timedelta(days=5)), "CAM-1", 0.99, "North Gate", "sim", agreement_count=3)
         models.insert_event(
-            self.conn, "ZZZ999", iso(self.now - timedelta(hours=1)), "CAM-2", 0.90, "South Lot", "sim"
-        )
+            self.conn, "ZZZ999", iso(self.now - timedelta(hours=1)), "CAM-2", 0.99, "South Lot", "sim", agreement_count=3)
 
         self.auth_id = models.create_authorization(
             self.conn,

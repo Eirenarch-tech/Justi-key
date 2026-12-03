@@ -61,7 +61,7 @@ class PolicyFixture(unittest.TestCase):
         self.approver_id = models.create_user(self.conn, "supervisor1", "pw", "approver")
         now = timeutil.now()
         models.insert_event(self.conn, "ABC123", timeutil.to_canonical(now - timedelta(hours=1)),
-                            "CAM-1", 0.95, "Gate", "sim")
+                            "CAM-1", 0.99, "Gate", "sim", agreement_count=3)
         self.auth_id = models.create_authorization(
             self.conn, "CASE-1", "Warrant 1", "Investigation", "ABC123",
             timeutil.to_canonical(now - timedelta(days=2)),
@@ -162,9 +162,9 @@ class TestRetention(unittest.TestCase):
             src = models.create_source(conn, "cam", "Cam")
             now = timeutil.now()
             models.insert_event(conn, "OLD001", timeutil.to_canonical(now - timedelta(days=400)),
-                                "CAM-1", 0.9, "Gate", "sim", source_ref=src)
+                                "CAM-1", 0.99, "Gate", "sim", source_ref=src, agreement_count=3)
             models.insert_event(conn, "NEW001", timeutil.to_canonical(now - timedelta(days=5)),
-                                "CAM-1", 0.9, "Gate", "sim", source_ref=src)
+                                "CAM-1", 0.99, "Gate", "sim", source_ref=src, agreement_count=3)
         finally:
             conn.close()
 

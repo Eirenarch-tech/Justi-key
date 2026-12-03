@@ -88,7 +88,21 @@ CREATE TABLE IF NOT EXISTS lpr_events (
     seal_version TEXT,
     seal_kem TEXT,
     recipient_key_id TEXT,
-    ingested_at TEXT NOT NULL
+    ingested_at TEXT NOT NULL,
+    -- How many consecutive high-certainty reads agreed on this plate
+    -- before it was stored. Required at ingest.
+    agreement_count INTEGER,
+    -- A tight plate-region crop, sealed separately from plate and location
+    -- so opening a disclosure does not also open the image. Bound to the
+    -- same record_uid as the observation.
+    crop_ct TEXT,
+    crop_wrapped_key TEXT,
+    crop_ephemeral_pub TEXT,
+    -- Durable visual-review outcome: confirmed or rejected_misread.
+    -- A rejected read stays out of any later action.
+    review_status TEXT,
+    reviewed_at TEXT,
+    reviewed_by INTEGER REFERENCES users(id)
 );
 -- The index on source_ref is created by migrate(), not here: on an existing
 -- database this script runs before the column has been added, and indexing a
@@ -157,7 +171,15 @@ CREATE TABLE IF NOT EXISTS sources (
     status TEXT NOT NULL DEFAULT 'active'
         CHECK(status IN ('active', 'suspended', 'revoked')),
     created_at TEXT NOT NULL,
-    revoked_at TEXT
+    revoked_at TEXT,
+    -- Per-source confidence mapping for third-party ALPR feeds.
+    -- field: payload key that holds the score; scale: 'unit' (0-1) or 'percent' (0-100);
+    -- min_confidence / min_agreement_reads: cannot go below the global floor
+    -- without JUSTIKEY_LAB_ALLOW_LOW_CONFIDENCE=1.
+    confidence_field TEXT,
+    confidence_scale TEXT,
+    min_confidence REAL,
+    min_agreement_reads INTEGER
 );
 
 -- Credentials are separate from identity so a key can be rotated, or one of
@@ -174,6 +196,27 @@ CREATE TABLE IF NOT EXISTS source_credentials (
     revoked_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_source_credentials_source ON source_credentials(source_id);
+
+-- Counts of reads refused for low certainty, missing or unparseable
+-- scores, or insufficient agreement. No plate content is stored here.
+CREATE TABLE IF NOT EXISTS ingest_reject_counts (
+    source_ref INTEGER NOT NULL REFERENCES sources(id),
+    reason TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_ref, reason)
+);
+
+-- A human visual confirmation of a disclosed match, scoped to the
+-- authorization that opened it. This is an attestation that someone
+-- looked, not a finding of guilt.
+CREATE TABLE IF NOT EXISTS disclosure_confirmations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    authorization_id INTEGER NOT NULL REFERENCES authorizations(id),
+    event_id INTEGER NOT NULL REFERENCES lpr_events(id),
+    confirmed_by INTEGER NOT NULL REFERENCES users(id),
+    confirmed_at TEXT NOT NULL,
+    UNIQUE (authorization_id, event_id)
+);
 
 -- Nonces already spent by a signing source. A replayed request reuses its
 -- nonce and is refused. Bounded by the signature freshness window, so old
@@ -286,6 +329,13 @@ EVENT_COLUMNS = (
     # primitive is a property of the record rather than of the build that
     # happens to be reading it. Bound into the AAD, so it cannot be edited.
     ("seal_kem", "TEXT"),
+    ("agreement_count", "INTEGER"),
+    ("crop_ct", "TEXT"),
+    ("crop_wrapped_key", "TEXT"),
+    ("crop_ephemeral_pub", "TEXT"),
+    ("review_status", "TEXT"),
+    ("reviewed_at", "TEXT"),
+    ("reviewed_by", "INTEGER"),
 )
 
 AUTHORIZATION_COLUMNS = (
@@ -305,6 +355,10 @@ USER_COLUMNS = (
 
 SOURCE_COLUMNS = (
     ("auth_mode", "TEXT NOT NULL DEFAULT 'bearer'"),
+    ("confidence_field", "TEXT"),
+    ("confidence_scale", "TEXT"),
+    ("min_confidence", "REAL"),
+    ("min_agreement_reads", "INTEGER"),
 )
 
 CREDENTIAL_COLUMNS = (
@@ -361,6 +415,26 @@ def migrate(conn):
         "CREATE INDEX IF NOT EXISTS idx_events_source_ref ON lpr_events(source_ref)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_events_plate_index ON lpr_events(plate_index, captured_at)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS ingest_reject_counts ("
+        "source_ref INTEGER NOT NULL REFERENCES sources(id), "
+        "reason TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, "
+        "PRIMARY KEY (source_ref, reason))")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS disclosure_confirmations ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "authorization_id INTEGER NOT NULL REFERENCES authorizations(id), "
+        "event_id INTEGER NOT NULL REFERENCES lpr_events(id), "
+        "confirmed_by INTEGER NOT NULL REFERENCES users(id), "
+        "confirmed_at TEXT NOT NULL, "
+        "decision TEXT NOT NULL DEFAULT 'confirmed', "
+        "UNIQUE (authorization_id, event_id))")
+    confirm_cols = {row["name"] for row in conn.execute(
+        "PRAGMA table_info(disclosure_confirmations)")}
+    if "decision" not in confirm_cols:
+        conn.execute(
+            "ALTER TABLE disclosure_confirmations "
+            "ADD COLUMN decision TEXT NOT NULL DEFAULT 'confirmed'")
 
     # Keys issued before per-source identity existed still work, but are now
     # attributed to an explicit legacy source rather than to whatever name a
