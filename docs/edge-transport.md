@@ -40,8 +40,15 @@ insecure-http` is the only way through, and it is for a lab network.
 | Pin the server's public key | `--pin-sha256 <hex>` (`edge_agent.py --print-pin server.pem` prints it) | |
 | Mutual TLS (optional) | `--client-cert c.pem --client-key c.key` | `--client-ca ca.pem` |
 
-A certificate or pin failure sends nothing and keeps the data buffered. A
-pin survives certificate renewal if the key is reused, and breaks if it is
+A certificate or pin failure sends nothing and keeps the data buffered.
+
+**Pin-only TLS (`--pin-sha256` without `--ca-file`) does not check the
+certificate's expiry**, and does not check its hostname or chain either:
+the pinned public key is the only trust anchor. An expired certificate whose
+key matches the pin is accepted. Add `--ca-file` if you want chain, hostname
+and expiry checked as well as the pin.
+
+A pin survives certificate renewal if the key is reused, and breaks if it is
 not: plan the rotation.
 
 ## Encrypted send buffer

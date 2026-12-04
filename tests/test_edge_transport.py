@@ -278,7 +278,7 @@ class StubAgentEndToEndTest(_ServerTestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("JUSTIKEY_")}
         return subprocess.run(
             [sys.executable, os.path.join(ROOT, "scripts", "edge_agent.py"),
-             "--url", self.url, "--key-id", "gate", "--api-key", self.secret,
+             "--url", self.url, "--key-id", "gate", f"--api-key={self.secret}",
              "--watch", watch, "--buffer", os.path.join(self.dir, "b.jsonl"),
              "--state", os.path.join(self.dir, "s.json"), "--camera-id", "lab-01",
              "--once", *extra], capture_output=True, text=True, env=env, timeout=60)
