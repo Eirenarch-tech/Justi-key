@@ -16,10 +16,8 @@ if that page is available. Enabling private vulnerability reporting is a
 repository-administrator setting. If the form is not yet enabled, use the
 email contact below.
 
-**2. Email.** Until a dedicated security inbox exists, write to
-[chrisincorvia@eirenarchgroup.com](mailto:chrisincorvia@eirenarchgroup.com).
-Please treat this address as provisional until the project owner confirms it
-as the security contact.
+**2. Email.** Write to
+[security@eirenarchgroup.com](mailto:security@eirenarchgroup.com).
 
 In the report, include enough to reproduce the issue: the affected
 component (web UI, ingest API, edge agent, sealing or disclosure, audit
