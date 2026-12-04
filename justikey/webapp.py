@@ -1008,7 +1008,8 @@ def search_crop(h):
         '<p class="hint">A confirmation is an attestation that someone compared '
         "the read to the crop. It is not a determination of guilt or identity, "
         "and Justi-key does not decide either. A rejection marks this read as a "
-        "misread and keeps it out of any action.</p>"
+        "misread and excludes it from the disclosure results page. That is "
+        "enforced on that page only, not in storage.</p>"
         '<p><a href="/search">Back to search</a></p></div>'
     )
     h._send_html(200, h._page("Visual confirmation", body))

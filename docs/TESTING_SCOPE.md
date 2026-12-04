@@ -131,7 +131,9 @@ itself is not a surprise.
 - **Unverified matches withhold camera, location and source; rejected
   misreads are excluded from results.** That is enforced on the disclosure
   results page, not in the sealed storage, and it does not stop someone
-  copying the plate and time by hand.
+  copying the plate and time by hand. There is no other export path in the
+  web app, but anyone with database and key access can call the Python
+  functions directly.
 - **No ingest rate limit.** Login is throttled; `/ingest` is not, so a
   caller with a bad credential can still drive audit writes.
 - **Disclosure key is a file the service reads into memory**, not a key

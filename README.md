@@ -1148,8 +1148,9 @@ drops those reads instead of storing them.
   location and source**. A rejection marks the read as a misread and
   **excludes it from every later disclosure result** (it is counted, not
   shown). This is enforced in the disclosure results page; there is no
-  other export path in this prototype. It does not stop a person who
-  copies the plate and time down by hand.
+  other export path in the web app. Anyone with access to the database and
+  the keys can call the Python functions directly and bypass it. It does not
+  stop a person who copies the plate and time down by hand.
 
 The filter runs at the edge agent **and** at `POST /ingest`, including
 third-party ALPR feeds. A per-source mapping names which payload field
