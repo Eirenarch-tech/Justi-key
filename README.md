@@ -1281,7 +1281,8 @@ and [docs/retention.md](docs/retention.md).
   loopback. `--ca-file` trusts a private CA, `--pin-sha256` pins the server's
   public key, and `--client-cert`/`--client-key` add mutual TLS (the server
   takes `--tls-cert`, `--tls-key`, `--client-ca`). A certificate or pin
-  failure holds the data and sends nothing.
+  failure holds the data and sends nothing. Redirects from the ingest server
+  are refused, never followed.
 - **Encrypted send buffer.** Buffered observations are AES-256-GCM
   encrypted, with the key in `JUSTIKEY_EDGE_BUFFER_KEY` or a separate key
   file, never in the buffer. Unsent observations older than 72 hours are

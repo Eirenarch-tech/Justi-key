@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _signing import signed_headers  # noqa: E402
 from justikey.crop import render_plate  # noqa: E402
+from justikey import edge_transport as transport  # noqa: E402
 
 KNOWN_PLATES = ["ABC123", "JST2026", "CIV101"]
 CAMERAS = ["CAM-NORTH-GATE", "CAM-SOUTH-LOT", "CAM-MAIN-ENTRANCE", "CAM-LOADING-DOCK"]
@@ -57,7 +58,10 @@ def send(base_url, api_key, observation, timeout=5, key_id=None):
     else:
         req.add_header("X-API-Key", api_key)
     try:
-        with request.urlopen(req, timeout=timeout) as resp:
+        # No redirects: the signature headers or API key must not follow a
+        # 30x to another host.
+        with transport.build_opener(scheme=base_url.split(":", 1)[0].lower()).open(
+                req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8")
     except error.HTTPError as e:
         return e.code, e.read().decode("utf-8")

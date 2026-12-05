@@ -34,7 +34,16 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 class TransportError(RuntimeError):
-    """The send was refused before any data left the machine."""
+    """The send was refused by transport policy."""
+
+
+class RedirectRefused(TransportError):
+    """The server answered with a redirect, and the agent will not follow it.
+
+    The request itself went to the configured URL, which passed the URL
+    policy; what is refused is the *next* hop. No second request is built, so
+    nothing (body or credential headers) reaches the redirect target.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -174,14 +183,47 @@ class _PinnedHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req)
 
 
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect, fail closed.
+
+    urllib's default handler would follow a 30x to any URL without applying
+    `check_ingest_url` again, and would re-send our custom headers (the HMAC
+    signature headers, or the bearer API key) to the new host. The ingest URL
+    is configured by the operator; a server does not get to choose another.
+
+    Passing this subclass to `build_opener` replaces the default
+    HTTPRedirectHandler, and every redirect status raises before
+    `redirect_request` could build a new request.
+    """
+
+    def _refuse(self, req, fp, code, msg, headers):
+        # Do not echo the Location value: it is attacker-chosen text.
+        raise RedirectRefused(
+            f"the server answered HTTP {code} (a redirect); refusing to follow it. "
+            "The ingest URL must be the final URL. Nothing was sent to the redirect target.")
+
+    http_error_301 = http_error_302 = http_error_303 = _refuse
+    http_error_307 = http_error_308 = _refuse
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RedirectRefused("redirects are refused")
+
+
+def build_opener(tls=None, scheme="http"):
+    """The only opener edge code uses: no redirects, pinned TLS for https."""
+    handlers = [NoRedirects()]
+    if scheme == "https":
+        tls = tls or TLSSettings()
+        handlers.append(_PinnedHandler(tls.context(), tls.pin))
+    return urllib.request.build_opener(*handlers)
+
+
 def urlopen(req, timeout, tls=None):
     """Open `req` under the transport policy. Raises TransportError first."""
     tls = tls or TLSSettings()
     check_ingest_url(req.full_url, allow_insecure=tls.allow_insecure_http)
-    handlers = []
-    if urllib.parse.urlparse(req.full_url).scheme == "https":
-        handlers.append(_PinnedHandler(tls.context(), tls.pin))
-    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+    scheme = urllib.parse.urlparse(req.full_url).scheme
+    return build_opener(tls, scheme).open(req, timeout=timeout)
 
 
 # ---------------------------------------------------------------------------

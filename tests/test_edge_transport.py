@@ -266,6 +266,211 @@ class SignedIngestByDefaultTest(_ServerTestCase):
         self.assertNotEqual(a["X-JustiKey-Nonce"], b["X-JustiKey-Nonce"])
 
 
+def _non_loopback_ip():
+    """This machine's outward-facing address, or None if it has none."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return None if ip.startswith("127.") else ip
+
+
+class _Listener:
+    """A raw TCP listener that records every connection and every byte."""
+
+    def __init__(self, host):
+        import socket
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind((host, 0))
+        self.sock.listen(5)
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.connections = 0
+        self.received = b""
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                continue
+            self.connections += 1
+            conn.settimeout(0.2)
+            try:
+                self.received += conn.recv(65536)
+            except OSError:
+                pass
+            conn.close()
+
+    def close(self):
+        self._stop = True
+        self._thread.join(2)
+        self.sock.close()
+
+
+def _redirecting_server(status, location_for):
+    """A loopback http server that answers every POST with `status` + Location."""
+    import http.server
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            seen.append(dict(self.headers))
+            self.send_response(status)
+            self.send_header("Location", location_for())
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, seen
+
+
+class RefuseRedirectsTest(unittest.TestCase):
+    """A 30x from the ingest server must never be followed.
+
+    Following one would skip the URL policy and TLS pinning for the new host
+    and re-send the signature headers or bearer key there.
+    """
+
+    STATUSES = (301, 302, 303, 307, 308)
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.cleanups = []
+        # 127.0.0.2 is a different loopback address: a connection there is
+        # still visible to this test, and it is never the ingest URL.
+        self.targets = {"loopback-alias": ("127.0.0.2", _Listener("127.0.0.2"))}
+        ip = _non_loopback_ip()
+        if ip:
+            self.targets["non-loopback"] = (ip, _Listener("0.0.0.0"))
+
+    def tearDown(self):
+        for _, listener in self.targets.values():
+            listener.close()
+        for server in self.cleanups:
+            server.shutdown()
+            server.server_close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _redirector(self, status, location):
+        server, seen = _redirecting_server(status, lambda: location)
+        self.cleanups.append(server)
+        return f"http://127.0.0.1:{server.server_address[1]}", seen
+
+    def _locations(self):
+        for name, (host, listener) in self.targets.items():
+            yield f"http-{name}", f"http://{host}:{listener.port}/ingest", listener
+            yield f"https-{name}", f"https://{host}:{listener.port}/ingest", listener
+
+    def _request(self, url, headers):
+        req = request.Request(url + "/ingest", data=b'{"observations": []}', method="POST")
+        req.add_header("Content-Type", "application/json")
+        for k, v in headers.items():
+            req.add_header(k, v)
+        return req
+
+    def _assert_nothing_arrived(self):
+        import time
+        time.sleep(0.3)
+        for name, (_, listener) in self.targets.items():
+            self.assertEqual(listener.connections, 0, f"a connection reached {name}")
+            self.assertEqual(listener.received, b"", f"bytes reached {name}")
+
+    def test_the_harness_sees_a_redirect_that_the_default_opener_follows(self):
+        # Control: stock urllib follows a 302 and the listener hears about it.
+        # Without this the "nothing arrived" assertions below prove nothing.
+        host, listener = self.targets["loopback-alias"]
+        url, _ = self._redirector(302, f"http://{host}:{listener.port}/ingest")
+        req = self._request(url, {"X-JustiKey-Key-Id": "gate", "X-API-Key": "SECRETVALUE"})
+        try:
+            request.urlopen(req, timeout=3).read()
+        except (error.URLError, OSError):
+            pass
+        import time
+        time.sleep(0.3)
+        self.assertEqual(listener.connections, 1)
+        self.assertIn(b"SECRETVALUE", listener.received)
+
+    def test_every_redirect_status_is_refused_for_every_target(self):
+        for status in self.STATUSES:
+            for label, location, _ in self._locations():
+                with self.subTest(status=status, target=label):
+                    url, seen = self._redirector(status, location)
+                    headers = signed_headers("gate", "s3cret", b'{"observations": []}')
+                    with self.assertRaises(transport.TransportError) as ctx:
+                        transport.urlopen(self._request(url, headers), 3)
+                    self.assertIsInstance(ctx.exception, transport.RedirectRefused)
+                    self.assertEqual(len(seen), 1)          # only the configured server
+        self._assert_nothing_arrived()
+
+    def test_the_redirect_message_does_not_echo_the_location(self):
+        host, listener = self.targets["loopback-alias"]
+        url, _ = self._redirector(302, f"http://{host}:{listener.port}/ATTACKERTEXT")
+        with self.assertRaises(transport.RedirectRefused) as ctx:
+            transport.urlopen(self._request(url, {}), 3)
+        self.assertNotIn("ATTACKERTEXT", str(ctx.exception))
+
+    def test_a_signed_send_holds_the_data_and_leaks_no_headers(self):
+        for status in self.STATUSES:
+            for label, location, _ in self._locations():
+                with self.subTest(status=status, target=label):
+                    url, seen = self._redirector(status, location)
+                    buf = agent.Buffer(os.path.join(self.dir, f"s{status}{label}.jsonl"))
+                    buf.add(good_observation())
+                    sent, remaining = agent.flush(buf, url, "s3cret", 10, key_id="gate")
+                    self.assertEqual((sent, remaining), (0, 1))
+                    self.assertEqual(len(buf), 1)           # held, not dropped
+                    self.assertEqual(len(seen), 1)
+        self._assert_nothing_arrived()
+        for _, (_, listener) in self.targets.items():
+            self.assertNotIn(b"X-JustiKey", listener.received)
+
+    def test_a_lab_unsigned_send_does_not_leak_the_bearer_key(self):
+        for status in self.STATUSES:
+            for label, location, _ in self._locations():
+                with self.subTest(status=status, target=label):
+                    url, seen = self._redirector(status, location)
+                    buf = agent.Buffer(os.path.join(self.dir, f"u{status}{label}.jsonl"))
+                    buf.add(good_observation())
+                    sent, remaining = agent.flush(
+                        buf, url, "BEARERSECRET", 10, allow_unsigned=True)
+                    self.assertEqual((sent, remaining), (0, 1))
+                    self.assertEqual(len(buf), 1)
+        self._assert_nothing_arrived()
+        for _, (_, listener) in self.targets.items():
+            self.assertNotIn(b"BEARERSECRET", listener.received)
+
+    def test_the_opener_has_no_default_redirect_handler(self):
+        opener = transport.build_opener()
+        redirects = [h for h in opener.handlers
+                     if isinstance(h, request.HTTPRedirectHandler)]
+        self.assertEqual(len(redirects), 1)
+        self.assertIsInstance(redirects[0], transport.NoRedirects)
+
+    def test_the_simulator_refuses_redirects_too(self):
+        import simulator
+        host, listener = self.targets["loopback-alias"]
+        url, _ = self._redirector(302, f"http://{host}:{listener.port}/ingest")
+        with self.assertRaises(transport.RedirectRefused):
+            simulator.send(url, "k", {"plate": "ABC123"})
+        self._assert_nothing_arrived()
+
+
 @unittest.skipIf(SKIP, "signing sources require encryption at rest")
 class StubAgentEndToEndTest(_ServerTestCase):
     """The command TESTING_SCOPE tells testers to run must actually emit a plate."""

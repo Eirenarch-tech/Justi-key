@@ -868,8 +868,11 @@ def _disclosure_results_page(h, user, auth_id, events):
     shown = 0
     for e in events:
         review = confirmed.get(e["id"])
+        # `e` is a full lpr_events row, so its review_status is the durable
+        # outcome; _review_status_for also folds in this authorization's own
+        # confirmation. No per-row query is needed.
         status, kind = _review_status_for(e, review)
-        if kind == "rejected" or models.event_is_rejected(h.conn, e["id"]):
+        if kind == "rejected":
             # A read a reviewer marked as a misread is not shown at all: it is
             # excluded from this result, not merely labelled.
             withheld_rejected += 1
@@ -878,7 +881,7 @@ def _disclosure_results_page(h, user, auth_id, events):
         # Where the vehicle was is the part someone could act on. Until a
         # reviewer confirms the read, show only what they need to compare it
         # to the crop: plate, time, confidence.
-        actionable = models.event_is_actionable(h.conn, e["id"]) or kind == "confirmed"
+        actionable = kind == "confirmed"
         hold = '<span class="muted">withheld until confirmed</span>'
         if kind == "unverified":
             action = (
