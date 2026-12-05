@@ -212,7 +212,7 @@ def chain_head(conn):
     return row["seq"], row["hash"], count
 
 
-def create_anchor(conn, store, witness_url=None):
+def create_anchor(conn, store, witness_url=None, witness_allow_insecure=None):
     """Publish a checkpoint of the current chain head.
 
     Returns the anchor record, or None when there is nothing to anchor.
@@ -232,7 +232,7 @@ def create_anchor(conn, store, witness_url=None):
 
     url = witness_url if witness_url is not None else config.WITNESS_URL
     if url:
-        submit_to_witness(record, url)
+        submit_to_witness(record, url, allow_insecure=witness_allow_insecure)
     return record
 
 
@@ -265,18 +265,43 @@ def maybe_anchor(conn, store=None):
         return None
 
 
-def submit_to_witness(record, url, timeout=None):
-    """Send a checkpoint to the independent witness, off the request path."""
+def submit_to_witness(record, url, timeout=None, allow_insecure=None):
+    """Send a checkpoint to the independent witness, off the request path.
+
+    `allow_insecure` lets a specific caller (the anchor_audit.py CLI, via its
+    own --lab-allow-insecure-witness flag) override the deployment default;
+    leaving it None falls back to config.WITNESS_ALLOW_INSECURE_HTTP, which
+    every other path into this function (the automatic per-request anchor,
+    maybe_anchor) uses.
+    """
     timeout = timeout or config.WITNESS_TIMEOUT_SECONDS
+    resolved_allow_insecure = (config.WITNESS_ALLOW_INSECURE_HTTP
+                              if allow_insecure is None else allow_insecure)
 
     def _send():
+        import urllib.parse
         from urllib import error, request
         from . import edge_transport
+        target = url.rstrip("/") + "/anchors"
         body = json.dumps(record).encode("utf-8")
-        req = request.Request(url.rstrip("/") + "/anchors", data=body, method="POST")
+        req = request.Request(target, data=body, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
-            # A witness has no business redirecting a checkpoint POST.
+            parsed = urllib.parse.urlparse(target)
+            if (resolved_allow_insecure and parsed.scheme == "http"
+                    and not edge_transport.is_loopback_host(parsed.hostname)):
+                print("[justikey] WARNING: plain HTTP is allowed to a non-loopback "
+                      "witness (JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS or "
+                      "--lab-allow-insecure-witness is set). The checkpoint can be "
+                      "read or altered in transit.", file=sys.stderr)
+            # The witness is the control that makes tail truncation
+            # detectable, so its checkpoint must not itself be
+            # interceptable or alterable in transit -- and it has no
+            # business redirecting a checkpoint POST either way.
+            edge_transport.check_remote_url(
+                target, "witness", allow_insecure=resolved_allow_insecure,
+                override_hint="JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1 or "
+                             "--lab-allow-insecure-witness")
             edge_transport.urlopen_no_redirect(req, timeout).read()
         except (error.URLError, OSError, edge_transport.TransportError) as exc:
             print(f"[justikey] WARNING: witness submission failed: {exc!r}", file=sys.stderr)

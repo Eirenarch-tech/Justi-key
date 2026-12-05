@@ -121,16 +121,19 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   stays sealed rather than opening by a less safe route. Visual
   confirmation therefore works only with the in-process or remote
   disclosure service, not with the stage-5 custodian.
-- **Every outbound HTTP client except the demo's scripted browser (same-origin only) refuses redirects, and the plate-carrying
-  ones also refuse plain HTTP off the box.** The edge agent, the simulator,
-  the disclosure-service clients (`justikey/transport.py`,
-  `justikey/disclosure.py`), `justikey/anchor.py` (witness submission) and
-  `scripts/verify_audit.py` use a no-redirect opener, so signed headers or
-  a bearer key are never re-sent to a host the operator did not configure.
-  Plain `http://` to a non-loopback host is refused by the edge agent, the
-  simulator and the disclosure clients unless a lab flag or setting allows
-  it; the witness clients carry only audit checkpoints (hashes) and are not
-  held to that rule. The one exception is the scripted browser in
+- **Every outbound HTTP client except the demo's scripted browser (same-origin only) refuses redirects, and refuses plain
+  HTTP off the box.** The edge agent, the simulator, the disclosure-service
+  clients (`justikey/transport.py`, `justikey/disclosure.py`),
+  `justikey/anchor.py` (witness submission) and `scripts/verify_audit.py`
+  use a no-redirect opener, so signed headers or a bearer key are never
+  re-sent to a host the operator did not configure. Plain `http://` to a
+  non-loopback host is refused by every one of them, witness clients
+  included — a witness checkpoint is what makes audit-tail truncation
+  detectable, and an interceptable or alterable checkpoint undermines
+  exactly that — unless its own clearly named, off-by-default lab flag or
+  setting allows it (`--lab-allow-insecure-http` for the edge agent;
+  `--lab-allow-insecure-witness` or `JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1`
+  for the witness clients). The one exception is the scripted browser in
   `scripts/demo.py`, which follows a redirect only within its own local
   server's origin and refuses any other.
 - **Chunked request bodies are refused.** The web app understands only

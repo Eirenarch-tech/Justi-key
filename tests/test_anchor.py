@@ -203,5 +203,117 @@ class TestAnchorCreation(AnchorTestBase):
             mem.close()
 
 
+class TestWitnessUrlPolicy(unittest.TestCase):
+    """A remote witness must not be reachable over plain HTTP -- the same
+    rule every other outbound client in this codebase applies."""
+
+    def setUp(self):
+        self._settle = []
+        self.addCleanup(self._wait_for_threads)
+
+    def _wait_for_threads(self):
+        import time
+        time.sleep(0.4)
+
+    def _capture_stderr(self):
+        import io
+        captured = io.StringIO()
+        old = sys.stderr
+        sys.stderr = captured
+        self.addCleanup(setattr, sys, "stderr", old)
+        return captured
+
+    def test_remote_plain_http_never_reaches_the_network(self):
+        # submit_to_witness runs off-thread and swallows its own errors, so
+        # what is checked is that the WARNING names a refusal, not a network
+        # failure -- a connection attempt would instead print "unreachable".
+        captured = self._capture_stderr()
+        anchor.submit_to_witness({"seq": 1}, "http://192.0.2.1:1", timeout=1)
+        import time
+        time.sleep(0.5)
+        self.assertIn("refusing plain HTTP", captured.getvalue())
+        self.assertNotIn("unreachable", captured.getvalue())
+
+    def test_loopback_plain_http_is_allowed(self):
+        import http.server
+        import json
+        import threading
+
+        received = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                received.append(json.loads(self.rfile.read(length).decode("utf-8")))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        anchor.submit_to_witness(
+            {"seq": 7}, f"http://127.0.0.1:{server.server_address[1]}", timeout=3)
+        import time
+        time.sleep(0.5)
+        self.assertEqual(received, [{"seq": 7}])
+
+    def test_the_override_flag_allows_remote_plain_http_and_warns(self):
+        timeout = 1
+        captured = self._capture_stderr()
+        anchor.submit_to_witness(
+            {"seq": 1}, "http://192.0.2.1:1", timeout=timeout, allow_insecure=True)
+        import time
+        # The background thread's own connect attempt can legitimately take
+        # up to `timeout` to fail (how fast varies by host/network stack --
+        # the sandbox this was written in fails fast; a CI runner may not),
+        # so the wait here must clear that, not just the no-network refusal
+        # path the other tests in this class check.
+        time.sleep(timeout + 2)
+        output = captured.getvalue()
+        self.assertIn("WARNING: plain HTTP is allowed to a non-loopback witness", output)
+        # And it actually attempted the network this time, rather than
+        # refusing before trying.
+        self.assertIn("witness submission failed", output)
+        self.assertNotIn("refusing plain HTTP", output)
+
+    def test_the_override_flag_is_silent_when_it_changes_nothing(self):
+        """Setting the flag has no effect on a loopback witness -- the
+        warning says the checkpoint CAN be intercepted, which is false
+        here, so it must not print when the flag did not actually widen
+        anything."""
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        captured = self._capture_stderr()
+        anchor.submit_to_witness(
+            {"seq": 1}, f"http://127.0.0.1:{server.server_address[1]}",
+            timeout=1, allow_insecure=True)
+        import time
+        time.sleep(0.5)
+        self.assertNotIn("WARNING: plain HTTP is allowed", captured.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

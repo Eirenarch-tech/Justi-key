@@ -98,5 +98,66 @@ class TestStandaloneVerifier(unittest.TestCase):
             cli.load_anchor_file(self.store.path)
 
 
+class TestWitnessUrlPolicy(unittest.TestCase):
+    """A remote witness must not be reachable over plain HTTP -- the same
+    rule every other outbound client in this codebase applies, extended
+    here to the client that reads checkpoints back for verification."""
+
+    def test_remote_plain_http_is_refused(self):
+        with self.assertRaises(ValueError) as ctx:
+            cli.fetch_witness_anchors("http://192.0.2.1:1", timeout=2)
+        self.assertIn("plain HTTP", str(ctx.exception))
+
+    def test_other_schemes_are_refused(self):
+        with self.assertRaises(ValueError):
+            cli.fetch_witness_anchors("ftp://192.0.2.1:1")
+
+    def test_loopback_plain_http_is_allowed(self):
+        import http.server
+        import json
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"anchors": [{"seq": 1}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        anchors = cli.fetch_witness_anchors(
+            f"http://127.0.0.1:{server.server_address[1]}", timeout=3)
+        self.assertEqual(anchors, [{"seq": 1}])
+
+    def test_https_is_not_blocked_by_the_host_policy(self):
+        """The policy only ever refuses plain http:// -- an https:// attempt
+        must fail (if at all) at the network/TLS layer, never with the
+        host-policy ValueError."""
+        from urllib import error
+        with self.assertRaises(error.URLError):
+            cli.fetch_witness_anchors("https://192.0.2.1:1", timeout=2)
+
+    def test_the_override_flag_allows_remote_plain_http_and_warns(self):
+        import io
+        from urllib import error
+        captured = io.StringIO()
+        old_stderr, sys.stderr = sys.stderr, captured
+        try:
+            with self.assertRaises(error.URLError):
+                cli.fetch_witness_anchors("http://192.0.2.1:1", timeout=2, allow_insecure=True)
+        finally:
+            sys.stderr = old_stderr
+        self.assertIn("WARNING", captured.getvalue())
+        self.assertIn("non-loopback witness", captured.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
