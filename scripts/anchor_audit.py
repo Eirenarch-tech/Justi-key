@@ -19,6 +19,9 @@ def main():
     parser.add_argument("--db", default=config.DB_PATH, help="path to the JustiKey database")
     parser.add_argument("--witness", default=config.WITNESS_URL,
                         help="URL of an independent witness to also notify")
+    parser.add_argument("--lab-allow-insecure-witness", action="store_true",
+                        help="LAB ONLY: allow plain http:// to a non-loopback witness "
+                             "(same effect as JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1)")
     args = parser.parse_args()
 
     if not os.path.exists(args.db):
@@ -31,7 +34,9 @@ def main():
         if store is None:
             print("Anchoring is unavailable for this database.")
             sys.exit(2)
-        record = anchor.create_anchor(conn, store, witness_url=args.witness)
+        record = anchor.create_anchor(
+            conn, store, witness_url=args.witness,
+            witness_allow_insecure=True if args.lab_allow_insecure_witness else None)
         if record is None:
             seq, _, _ = anchor.chain_head(conn)
             if seq == 0:

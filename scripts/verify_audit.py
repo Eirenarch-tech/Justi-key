@@ -29,10 +29,11 @@ Usage:
 import argparse
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import sys
-from urllib import error, request
+from urllib import error, parse, request
 
 GENESIS_HASH = "0" * 64
 GENESIS_ANCHOR_HASH = "0" * 64
@@ -123,9 +124,36 @@ class _NoRedirects(request.HTTPRedirectHandler):
         raise ValueError(f"the witness answered HTTP {code} (a redirect); refusing to follow it")
 
 
-def fetch_witness_anchors(url, timeout=10.0):
-    if not url.lower().startswith(("http://", "https://")):
+def _is_loopback_host(host):
+    """Kept local, like _NoRedirects above: no import of justikey.edge_transport."""
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def fetch_witness_anchors(url, timeout=10.0, allow_insecure=False):
+    parsed = parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
         raise ValueError("witness URL must be http:// or https://")
+    if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname):
+        if not allow_insecure:
+            # An independent witness is the check that survives a compromise
+            # of this host; its checkpoints must not themselves be
+            # interceptable or alterable on the way back, or that
+            # independence is theater.
+            raise ValueError(
+                f"refusing plain HTTP to {parsed.hostname!r} for witness: this must not cross "
+                "a network unencrypted. Use an https:// URL, or "
+                "JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1 or --lab-allow-insecure-witness for a "
+                "lab network you control.")
+        print("[justikey] WARNING: plain HTTP is allowed to a non-loopback witness "
+              "(--lab-allow-insecure-witness or JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS is set). "
+              "The checkpoint can be read or altered in transit.", file=sys.stderr)
     req = request.Request(url.rstrip("/") + "/anchors", method="GET")
     with request.build_opener(_NoRedirects()).open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8")).get("anchors", [])
@@ -212,6 +240,9 @@ def main():
     parser.add_argument("--key-file", help="Anchor signing key (default: derived from the database path)")
     parser.add_argument("--witness", default=os.environ.get("JUSTIKEY_WITNESS_URL"),
                         help="URL of an independent witness to check against")
+    parser.add_argument("--lab-allow-insecure-witness", action="store_true",
+                        default=os.environ.get("JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS") == "1",
+                        help="LAB ONLY: allow plain http:// to a non-loopback witness")
     parser.add_argument("--require-anchors", action="store_true",
                         help="Fail if no anchors exist, rather than warning")
     args = parser.parse_args()
@@ -258,8 +289,9 @@ def main():
 
     if args.witness:
         try:
-            witness_anchors = fetch_witness_anchors(args.witness)
-        except (error.URLError, OSError, json.JSONDecodeError) as exc:
+            witness_anchors = fetch_witness_anchors(
+                args.witness, allow_insecure=args.lab_allow_insecure_witness)
+        except (error.URLError, OSError, json.JSONDecodeError, ValueError) as exc:
             report("witness", False, f"witness unreachable: {exc!r}")
         else:
             report("witness", *verify_anchors(witness_anchors, rows, key))

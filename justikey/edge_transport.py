@@ -61,6 +61,33 @@ def is_loopback_host(host):
         return False
 
 
+def check_remote_url(url, what, allow_insecure=False, override_hint=None):
+    """Return the parsed URL, or raise TransportError.
+
+    The shared host policy behind check_ingest_url and any other outbound
+    client in this codebase that must not send anything of its own over a
+    network in the clear: https is always allowed; http is allowed only for
+    a loopback address (the two ends on one machine, or an SSH/stunnel
+    tunnel ending there); anything else needs `allow_insecure`, which must
+    come from its own clearly named, off-by-default flag -- never a shared
+    one, so turning on one caller's lab mode can never silently also loosen
+    another's.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme == "https":
+        if not parsed.hostname:
+            raise TransportError(f"{what} URL has no host: {url!r}")
+        return parsed
+    if parsed.scheme == "http":
+        if is_loopback_host(parsed.hostname) or allow_insecure:
+            return parsed
+        raise TransportError(
+            f"refusing plain HTTP to {parsed.hostname!r} for {what}: this must not cross a "
+            "network unencrypted. Use an https:// URL" +
+            (f", or {override_hint} for a lab network you control." if override_hint else "."))
+    raise TransportError(f"unsupported {what} URL scheme: {url!r}")
+
+
 def check_ingest_url(url, allow_insecure=False):
     """Return the parsed URL, or raise TransportError.
 
@@ -69,19 +96,10 @@ def check_ingest_url(url, allow_insecure=False):
     there). `allow_insecure` exists for a lab network you control; it is a
     deliberate flag, never a default.
     """
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme == "https":
-        if not parsed.hostname:
-            raise TransportError(f"ingest URL has no host: {url!r}")
-        return parsed
-    if parsed.scheme == "http":
-        if is_loopback_host(parsed.hostname) or allow_insecure:
-            return parsed
-        raise TransportError(
-            f"refusing plain HTTP to {parsed.hostname!r}: plate data must not cross a "
-            "network unencrypted. Use an https:// URL (see docs/edge-transport.md), or "
-            "--lab-allow-insecure-http for a lab network you control.")
-    raise TransportError(f"unsupported ingest URL scheme: {url!r}")
+    return check_remote_url(
+        url, "ingest (plate data must not cross a network unencrypted; see "
+        "docs/edge-transport.md)", allow_insecure=allow_insecure,
+        override_hint="--lab-allow-insecure-http")
 
 
 # ---------------------------------------------------------------------------
