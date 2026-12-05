@@ -121,7 +121,7 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   stays sealed rather than opening by a less safe route. Visual
   confirmation therefore works only with the in-process or remote
   disclosure service, not with the stage-5 custodian.
-- **Every outbound HTTP client refuses redirects, and the plate-carrying
+- **Every outbound HTTP client except the demo's scripted browser (same-origin only) refuses redirects, and the plate-carrying
   ones also refuse plain HTTP off the box.** The edge agent, the simulator,
   the disclosure-service clients (`justikey/transport.py`,
   `justikey/disclosure.py`), `justikey/anchor.py` (witness submission) and
