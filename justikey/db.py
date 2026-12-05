@@ -279,13 +279,30 @@ CREATE TABLE IF NOT EXISTS webauthn_counters (
 
 -- Proofs of presence, spendable once each. Separate from approval nonces:
 -- an approval may be spent N times, but each human confirmation authorizes
--- exactly one of those.
+-- exactly one of those. "Spendable once" means once per approval: the same
+-- confirmation may legitimately back more than one record opened under that
+-- one approved plate and window (claimed_for_nonce records which approval
+-- nonce it was first spent for, so a repeat claim for the SAME approval is
+-- recognized as that same already-paid-for disclosure continuing, while a
+-- repeat claim under any OTHER approval is still refused as reuse).
 CREATE TABLE IF NOT EXISTS presence_nonces (
     nonce TEXT PRIMARY KEY,
     expires_at TEXT NOT NULL,
-    used_at TEXT NOT NULL
+    used_at TEXT NOT NULL,
+    claimed_for_nonce TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_presence_nonces_expiry ON presence_nonces(expires_at);
+
+-- Which records a presence proof has already opened, for a caller (the
+-- custodian) whose own call shape spends one proof across several `claim()`
+-- calls. A record not yet in here is this disclosure legitimately opening
+-- its next match; a record already in here is a replay of a completed open,
+-- refused the same as any other reuse of a spent proof.
+CREATE TABLE IF NOT EXISTS presence_nonce_records (
+    presence_nonce TEXT NOT NULL,
+    record_uid TEXT NOT NULL,
+    PRIMARY KEY (presence_nonce, record_uid)
+);
 
 CREATE TABLE IF NOT EXISTS transport_nonces (
     nonce TEXT PRIMARY KEY,
@@ -435,6 +452,14 @@ def migrate(conn):
         conn.execute(
             "ALTER TABLE disclosure_confirmations "
             "ADD COLUMN decision TEXT NOT NULL DEFAULT 'confirmed'")
+    presence_cols = {row["name"] for row in conn.execute(
+        "PRAGMA table_info(presence_nonces)")}
+    if "claimed_for_nonce" not in presence_cols:
+        conn.execute("ALTER TABLE presence_nonces ADD COLUMN claimed_for_nonce TEXT")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS presence_nonce_records ("
+        "presence_nonce TEXT NOT NULL, record_uid TEXT NOT NULL, "
+        "PRIMARY KEY (presence_nonce, record_uid))")
 
     # Keys issued before per-source identity existed still work, but are now
     # attributed to an explicit legacy source rather than to whatever name a

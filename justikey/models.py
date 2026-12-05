@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import hmac
+import secrets
 from datetime import timedelta
 
 from . import config, confidence as certainty, crop, crypto_store, crypto_utils, timeutil
@@ -238,7 +239,7 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
 
     cipher = cipher_for(conn)
     if cipher is None:
-        stored_plate, plate_index, plate_ct = plate, None, None
+        stored_plate, plate_index, plate_ct, record_uid = plate, None, None, None
         stored_location, location_ct = location, None
     else:
         # The legacy plate column keeps its NOT NULL constraint, so an
@@ -246,17 +247,21 @@ def insert_event(conn, plate, captured_at, camera_id, confidence, location, sour
         # value in plate_ct. Empty means "look in the ciphertext column".
         stored_plate, stored_location = "", None
         plate_index = cipher.blind_index(plate)
-        plate_ct = cipher.encrypt(plate, crypto_store.event_aad("plate", captured_at, camera_id))
+        # Binds each ciphertext to this row specifically, not only to its
+        # table/column/time/camera -- see crypto_store.event_aad.
+        record_uid = secrets.token_hex(16)
+        plate_ct = cipher.encrypt(
+            plate, crypto_store.event_aad("plate", captured_at, camera_id, record_uid))
         location_ct = cipher.encrypt(
-            location, crypto_store.event_aad("location", captured_at, camera_id))
+            location, crypto_store.event_aad("location", captured_at, camera_id, record_uid))
 
     cur = conn.execute(
         "INSERT INTO lpr_events (plate, captured_at, camera_id, confidence, location, "
         "source_id, source_ref, adapter, plate_index, plate_ct, location_ct, ingested_at, "
-        "agreement_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "agreement_count, record_uid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (stored_plate, captured_at, camera_id, verdict["score"], stored_location, source_id,
          source_ref, adapter, plate_index, plate_ct, location_ct, timeutil.now_iso(),
-         verdict["agreement"]),
+         verdict["agreement"], record_uid),
     )
     return cur.lastrowid
 
@@ -265,11 +270,13 @@ def _reveal_event(cipher, row):
     """Return an observation as a plain dict, decrypting if necessary."""
     event = dict(row)
     if cipher is not None and row["plate_ct"]:
+        record_uid = row["record_uid"] if "record_uid" in row.keys() else None
         event["plate"] = cipher.decrypt(
-            row["plate_ct"], crypto_store.event_aad("plate", row["captured_at"], row["camera_id"]))
+            row["plate_ct"],
+            crypto_store.event_aad("plate", row["captured_at"], row["camera_id"], record_uid))
         event["location"] = cipher.decrypt(
             row["location_ct"],
-            crypto_store.event_aad("location", row["captured_at"], row["camera_id"]))
+            crypto_store.event_aad("location", row["captured_at"], row["camera_id"], record_uid))
     return event
 
 

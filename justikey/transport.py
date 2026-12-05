@@ -204,7 +204,7 @@ class HttpTransport:
         import secrets
         from urllib import error, request as urlrequest
 
-        from . import servicekit, timeutil
+        from . import config, edge_transport, servicekit, timeutil
 
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         timestamp, nonce = timeutil.now_iso(), secrets.token_urlsafe(16)
@@ -217,8 +217,12 @@ class HttpTransport:
                        servicekit.request_signature(self.client_secret, timestamp,
                                                     nonce, body))
         try:
-            with urlrequest.urlopen(req, timeout=self.timeout) as response:
+            with edge_transport.urlopen_unpinned(
+                    req, timeout=self.timeout,
+                    allow_insecure=config.DISCLOSURE_ALLOW_INSECURE_HTTP) as response:
                 return json.loads(response.read().decode("utf-8")), response.status
+        except edge_transport.TransportError as exc:
+            raise TransportError(f"custodian transport refused: {exc}") from exc
         except error.HTTPError as exc:
             try:
                 return json.loads(exc.read().decode("utf-8")), exc.code

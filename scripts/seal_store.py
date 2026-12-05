@@ -406,13 +406,13 @@ def cmd_migrate(args, conn):
     conn.execute("BEGIN IMMEDIATE")
     try:
         rows = conn.execute(
-            "SELECT id, plate_ct, location_ct, captured_at, camera_id FROM lpr_events "
-            "WHERE plate_ct IS NOT NULL ORDER BY id").fetchall()
+            "SELECT id, plate_ct, location_ct, captured_at, camera_id, record_uid "
+            "FROM lpr_events WHERE plate_ct IS NOT NULL ORDER BY id").fetchall()
         for position, row in enumerate(rows):
             plate = cipher.decrypt(row["plate_ct"], crypto_store.event_aad(
-                "plate", row["captured_at"], row["camera_id"]))
+                "plate", row["captured_at"], row["camera_id"], row["record_uid"]))
             location = cipher.decrypt(row["location_ct"], crypto_store.event_aad(
-                "location", row["captured_at"], row["camera_id"]))
+                "location", row["captured_at"], row["camera_id"], row["record_uid"]))
             # The index key belongs to the new format, so every index is
             # rebuilt. Reusing the v1 index would leave rows that the search
             # path can never match again.
@@ -438,6 +438,17 @@ def cmd_migrate(args, conn):
     except Exception:
         conn.execute("ROLLBACK")
         raise
+
+    # A process kill between this COMMIT and the manifest write below (not a
+    # SQL failure, which ROLLBACK above already covers) leaves the database
+    # genuinely in v3 mode with no manifest recording it -- no data lost or
+    # corrupted, but every later ceremony step (migrate's own re-run check,
+    # verify, rekey-credentials, destroy-legacy-key) requires a manifest and
+    # none exists. Recovery is to hand-write one with this command's own
+    # fields (from_mode/to_mode/disclosure_public_key/etc., "stages": []) and
+    # re-run from there -- not automated here, since it needs a human to
+    # confirm the database's own encryption_mode actually matches what the
+    # reconstructed manifest claims before trusting it.
 
     after = census(conn)
     digest, sealed_count = store_digest(conn)
@@ -600,8 +611,16 @@ def cmd_rekey_credentials(args, conn):
 
     # Stage the new key before committing. A crash after the commit but before
     # the key exists would leave credential material no one can read.
+    #
+    # O_EXCL (matching crypto_store.load_root_key's own key-creation path):
+    # a staged key is write-once. O_TRUNC would instead follow a symlink an
+    # attacker with write access to this directory pre-placed at this path,
+    # redirecting the write to a file they could not otherwise write to. A
+    # leftover .new from a kill between this write and the except block's
+    # cleanup below is the one legitimate reason this could already exist;
+    # that is a crash to investigate and clear by hand, not paper over.
     staged = legacy_file + ".new"
-    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(new_root.hex())
         fh.flush()
@@ -743,8 +762,19 @@ def cmd_destroy(args, conn):
     # Overwrite before unlinking: unlink alone leaves the bytes on disk. On a
     # copy-on-write or log-structured filesystem even this is best-effort,
     # which is why the destruction is recorded rather than merely trusted.
+    #
+    # O_NOFOLLOW: `retired` names a path this process does not fully trust
+    # between the checks above and this open -- an attacker able to replace
+    # it with a symlink (same write access to this directory the checks
+    # above already assume cannot exist without their own write access to
+    # whatever they point it at) must not redirect this overwrite onto some
+    # other file. Refuse outright rather than silently following it.
     size = os.path.getsize(retired)
-    with open(retired, "r+b") as fh:
+    try:
+        fd = os.open(retired, os.O_WRONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise CeremonyError(f"refusing to destroy {retired}: {exc}") from exc
+    with os.fdopen(fd, "r+b") as fh:
         for _ in range(3):
             fh.seek(0)
             fh.write(secrets.token_bytes(size))

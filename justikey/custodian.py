@@ -340,11 +340,19 @@ def _spki(public_raw):
 # ---------------------------------------------------------------------------
 
 def disclosure_context(envelope, statement, proof_statement, registry_versions):
-    """Everything an agreement is bound to, as one canonical value.
+    """Everything one `open()` call was granted under, as one canonical value.
 
-    Hashed into the KDF, so a secret derived for one record under one
-    approval cannot be reused for any other -- even by a caller who obtained
-    it legitimately.
+    NOT hashed into the KDF -- the wrap key was fixed at seal time, before
+    any approval or presence state existed, so a disclosure-time context
+    cannot be bound into that derivation without breaking every record
+    already sealed. Its digest is carried only into the audit ledger
+    (`open()`'s `context_digest`), so an entry records exactly what it was
+    granted under. The property this reads as claiming -- a secret opened
+    under one approval cannot be replayed for a different one -- holds
+    anyway, enforced procedurally: `_check_approval`/`_check_scope`/
+    `_check_presence` and the usage ledger gate whether `agree()` is ever
+    called at all, and the AEAD tag independently prevents one record's key
+    from opening another's ciphertext.
     """
     import json
     return json.dumps({
@@ -508,9 +516,15 @@ class Custodian:
              blind_index_of=None):
         """Open one record, or refuse. There is no other entry point.
 
-        Note what is absent: no way to ask for an agreement on its own, no way
-        to open a record the caller merely asserts is in scope, and no way to
-        open more than one record per verified approval-and-presence pair.
+        Note what is absent: no way to ask for an agreement on its own, and no
+        way to open a record the caller merely asserts is in scope -- scope is
+        re-derived here from `blind_index_of` on every call, never trusted
+        from the caller. A verified approval-and-presence pair may legitimately
+        back more than one call, the same as the non-custodian disclosure path:
+        one human confirmation authorizes one disclosure of everything the
+        approval covers, not one record. What a repeated proof cannot do is
+        open a record that re-derived scope refuses, or authorize a SECOND,
+        distinct disclosure under a different approval (see UsageStore.claim).
         """
         if blind_index_of is None:
             raise CustodianError(
@@ -530,7 +544,14 @@ class Custodian:
                 statement["nonce"], statement.get("authorization_id"),
                 statement["approval_expires_at"], self.max_disclosures,
                 presence_nonce=(proved or {}).get("request_nonce"),
-                presence_expires_at=(proof_statement or {}).get("expires_at"))
+                presence_expires_at=(proof_statement or {}).get("expires_at"),
+                # One `open()` call per matching record is this custodian's
+                # own call shape (see the class docstring) -- so the same
+                # proof legitimately backs more than one claim() call here,
+                # unlike the non-custodian path's single claim() per request.
+                # record_uid is what lets claim() tell "this disclosure's
+                # next new record" apart from "this exact record, replayed".
+                allow_continuation=True, record_uid=identity.get("record_uid"))
             if not ok:
                 raise CustodianError(reason)
         else:

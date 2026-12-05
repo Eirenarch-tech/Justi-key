@@ -14,6 +14,7 @@ Built entirely on Python's standard library http.server. Implements:
 import hmac
 import json
 import re
+import secrets
 import sys
 import traceback
 from http.cookies import SimpleCookie
@@ -26,6 +27,15 @@ from . import confidence as certainty
 
 SESSION_COOKIE = config.SESSION_COOKIE_NAME
 PENDING_COOKIE = config.PENDING_COOKIE_NAME
+# A double-submit token for the one form reachable before any session exists.
+# _check_csrf's token lives in a session row, which /login does not have yet;
+# this one lives in its own short-lived cookie instead, compared against a
+# matching hidden field. It stops a cross-site POST from completing a login
+# as the attacker's own account under the victim's browser (a session the
+# victim might then unknowingly use, e.g. searches attributed to it) --
+# SameSite=Lax already blocks that in current browsers, but a cookie
+# attribute is not load-bearing on its own in this codebase's style.
+LOGIN_CSRF_COOKIE = "jk_login_csrf"
 
 ROLES = ("requester", "approver", "auditor")
 
@@ -182,6 +192,18 @@ class Handler(BaseHTTPRequestHandler):
         Returns False (having already responded) if the request should not
         proceed.
         """
+        if "Transfer-Encoding" in self.headers:
+            # This server understands exactly one way to delimit a body:
+            # Content-Length. A request that also carries Transfer-Encoding
+            # has bytes on the wire this handler was never going to read
+            # (chunk sizes, chunk data, the trailing 0-length chunk) --
+            # on a reused HTTP/1.1 connection those leftover bytes become
+            # the start of whatever the client sends next, which a front-end
+            # proxy may read as a second, attacker-shaped request smuggled
+            # onto the same backend connection. Refuse instead of guessing.
+            self.close_connection = True
+            self._send_json(400, {"error": "Transfer-Encoding is not supported"})
+            return False
         try:
             length = int(self.headers.get("Content-Length", 0) or 0)
         except ValueError:
@@ -287,10 +309,13 @@ def healthz(h):
 # Authentication: password, then TOTP
 # ===========================================================================
 
-LOGIN_FORM = """
+def _login_form_html(login_csrf_token):
+    token = templates.escape(login_csrf_token)
+    return f"""
 <div class="card" style="max-width:420px;margin:40px auto;">
 <h2>Sign in</h2>
 <form method="post" action="/login">
+<input type="hidden" name="login_csrf_token" value="{token}">
 <label>Username</label>
 <input type="text" name="username" autocomplete="username" required autofocus>
 <label>Password</label>
@@ -304,11 +329,19 @@ server console on first startup. Second-factor codes can be generated with
 """
 
 
+def _login_page(h, code=200, error=None):
+    """A fresh double-submit token every time the login form is (re)shown."""
+    token = secrets.token_urlsafe(24)
+    h._send_html(code, h._page("Sign in", _login_form_html(token), error=error),
+                cookies=[build_set_cookie(LOGIN_CSRF_COOKIE, token,
+                                          config.PENDING_LOGIN_LIFETIME_SECONDS)])
+
+
 @route("GET", "/login")
 def login_form(h):
     if h.current_user:
         raise Redirect("/dashboard")
-    h._send_html(200, h._page("Sign in", LOGIN_FORM))
+    _login_page(h)
 
 
 @route("POST", "/login")
@@ -316,15 +349,24 @@ def login_submit(h):
     if h.current_user:
         raise Redirect("/dashboard")
     form = h._parse_form()
+
+    # Checked before any password work: a cross-site POST carries no cookie
+    # of its own to match, so this is refused before it can start a session
+    # the victim's browser did not ask for (login CSRF).
+    cookie_token = h._get_cookie(LOGIN_CSRF_COOKIE) or ""
+    if not cookie_token or not hmac.compare_digest(form.get("login_csrf_token", ""), cookie_token):
+        _login_page(h, error="Your session timed out; please try again.")
+        return
+
     username = (form.get("username") or "").strip()
     password = form.get("password") or ""
 
     locked_for = models.login_lock_remaining(h.conn, username) if username else 0
     if locked_for:
         audit.append_event(h.conn, "login_blocked", username, {"locked_seconds": locked_for})
-        h._send_html(200, h._page("Sign in", LOGIN_FORM, error=(
+        _login_page(h, error=(
             f"Too many failed attempts. This account is locked for another "
-            f"{locked_for // 60 + 1} minute(s).")))
+            f"{locked_for // 60 + 1} minute(s)."))
         return
 
     user = models.get_user_by_username(h.conn, username)
@@ -340,7 +382,7 @@ def login_submit(h):
                             if username else (0, 0))
         audit.append_event(h.conn, "login_failed", username or "(blank)", {
             "reason": "bad_credentials", "failures": failures, "locked_seconds": locked})
-        h._send_html(200, h._page("Sign in", LOGIN_FORM, error="Invalid username or password."))
+        _login_page(h, error="Invalid username or password.")
         return
     models.clear_login_failures(h.conn, username)
     token = models.create_pending_session(h.conn, user["id"])

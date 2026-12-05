@@ -121,11 +121,19 @@ itself is not a surprise.
   timer (see [retention.md](retention.md)); a database you do not run the
   server against is not purged. `camera_id` and `captured_at` are
   plaintext until the purge deletes the row. Audit entries are kept.
-- **Only the edge agent and the simulator refuse HTTP redirects so far.** The
-  disclosure-service clients (`transport.py`, `disclosure.py`), `anchor.py`,
-  `verify_audit.py` and `demo.py` still follow redirects by default, and the
-  disclosure clients send signed headers, which a followed redirect would
-  re-send to the new host.
+- **Every outbound HTTP client refuses redirects.** The edge agent, the
+  simulator, the disclosure clients (`transport.py`, `disclosure.py`),
+  `anchor.py` and `verify_audit.py` use a no-redirect opener; the plate-carrying
+  ones also refuse plain HTTP off the box. `demo.py`'s scripted browser follows
+  a redirect only within its own local server's origin. Witness clients carry
+  only audit checkpoints and may use plain HTTP.
+- **Chunked request bodies are refused** (HTTP 400, connection closed): the web
+  app understands only `Content-Length`.
+- **The login form uses a double-submit CSRF token**; other forms use the
+  per-session token.
+- **Custodian mode: one confirmation opens every new matching record under
+  one approval, once each.** The non-custodian path stays one record per
+  confirmation; replays are refused in both.
 - **`agreement_count` is sender-asserted.** Ingest believes it only from a
   registered source with a verified signature, and treats it as one read
   otherwise (so the read is discarded). A signing device that lies about it

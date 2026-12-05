@@ -114,9 +114,20 @@ def load_anchor_file(path):
     return out
 
 
+class _NoRedirects(request.HTTPRedirectHandler):
+    """Refuse every redirect. A witness has no reason to send us elsewhere, and
+    an independent verifier must not be steered to a different host's answer.
+    (Kept local: this script deliberately does not import the justikey package.)"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError(f"the witness answered HTTP {code} (a redirect); refusing to follow it")
+
+
 def fetch_witness_anchors(url, timeout=10.0):
+    if not url.lower().startswith(("http://", "https://")):
+        raise ValueError("witness URL must be http:// or https://")
     req = request.Request(url.rstrip("/") + "/anchors", method="GET")
-    with request.urlopen(req, timeout=timeout) as resp:
+    with request.build_opener(_NoRedirects()).open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8")).get("anchors", [])
 
 

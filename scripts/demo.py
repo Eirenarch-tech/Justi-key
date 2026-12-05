@@ -36,6 +36,7 @@ from urllib import error, parse, request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from justikey.crop import render_plate  # noqa: E402
+from justikey import edge_transport  # noqa: E402
 
 DEMO_DIR = os.path.join(ROOT, "demo_data")
 SAMPLE = os.path.join(ROOT, "scripts", "sample_data", "sample_observations.json")
@@ -78,12 +79,29 @@ def expect(cond, msg):
 # A scripted "person" using the real web UI over HTTP
 # ---------------------------------------------------------------------------
 
+class _SameOriginRedirects(request.HTTPRedirectHandler):
+    """The demo's web UI answers a login/approval POST with a 303 to another page
+    of the *same* server, so the scripted browser must follow that. It follows
+    only a redirect that stays on exactly the origin it started with, and
+    refuses anything else (never a default-follow-anywhere opener)."""
+
+    def __init__(self, base):
+        self._origin = parse.urlparse(base)[:2]
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = parse.urlparse(parse.urljoin(req.full_url, newurl))
+        if target[:2] != self._origin:
+            raise edge_transport.RedirectRefused("the demo server redirected off its own origin")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Person:
     def __init__(self, base, username, password, totp_secret_fn):
         self.base, self.username, self.password = base, username, password
         self.totp_secret_fn = totp_secret_fn
         self.jar = http.cookiejar.CookieJar()
-        self.opener = request.build_opener(request.HTTPCookieProcessor(self.jar))
+        self.opener = request.build_opener(request.HTTPCookieProcessor(self.jar),
+                                           _SameOriginRedirects(base))
 
     def _do(self, req):
         try:
@@ -104,9 +122,16 @@ class Person:
         expect(m, "no CSRF token on page")
         return m.group(1)
 
+    def login_csrf(self, html):
+        m = re.search(r'name="login_csrf_token" value="([^"]+)"', html)
+        expect(m, "no login CSRF token on page")
+        return m.group(1)
+
     def login(self):
         from justikey import crypto_utils
-        self.post("/login", {"username": self.username, "password": self.password})
+        _, login_html, _ = self.get("/login")
+        self.post("/login", {"username": self.username, "password": self.password,
+                             "login_csrf_token": self.login_csrf(login_html)})
         _, html, _ = self.get("/login/totp")
         code = crypto_utils.totp_now(self.totp_secret_fn(self.username))
         status, html, url = self.post("/login/totp", {"csrf_token": self.csrf(html), "code": code})
@@ -131,7 +156,7 @@ def wait_for(url, seconds=20):
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            with request.urlopen(url, timeout=1):
+            with edge_transport.urlopen_unpinned(url, 1):
                 return True
         except Exception:
             time.sleep(0.2)
@@ -276,7 +301,7 @@ def story(args):
         req = request.Request(base + "/ingest", data=body, method="POST",
                               headers=dict({"Content-Type": "application/json"},
                                            **signed_headers(seed.DEMO_SOURCE_KEY, api_key, body)))
-        with request.urlopen(req, timeout=30) as r:
+        with edge_transport.urlopen_unpinned(req, 30) as r:
             resp = json.loads(r.read())
         accepted, discarded = resp.get("accepted", 0), resp.get("discarded_low_certainty", 0)
         ok(f"sample feed: {accepted} ingested, {discarded} discarded as low-certainty "

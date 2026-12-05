@@ -121,12 +121,32 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   stays sealed rather than opening by a less safe route. Visual
   confirmation therefore works only with the in-process or remote
   disclosure service, not with the stage-5 custodian.
-- **Only the edge agent and the simulator refuse HTTP redirects so far.** The
-  disclosure-service clients (`justikey/transport.py`, `justikey/disclosure.py`),
-  `justikey/anchor.py`, `scripts/verify_audit.py` and `scripts/demo.py` still
-  follow redirects by default, and the disclosure clients send signed headers
-  (client id, timestamp, nonce, signature), which a followed redirect would
-  re-send to the new host. Point them only at URLs you control.
+- **Every outbound HTTP client refuses redirects, and the plate-carrying
+  ones also refuse plain HTTP off the box.** The edge agent, the simulator,
+  the disclosure-service clients (`justikey/transport.py`,
+  `justikey/disclosure.py`), `justikey/anchor.py` (witness submission) and
+  `scripts/verify_audit.py` use a no-redirect opener, so signed headers or
+  a bearer key are never re-sent to a host the operator did not configure.
+  Plain `http://` to a non-loopback host is refused by the edge agent, the
+  simulator and the disclosure clients unless a lab flag or setting allows
+  it; the witness clients carry only audit checkpoints (hashes) and are not
+  held to that rule. The one exception is the scripted browser in
+  `scripts/demo.py`, which follows a redirect only within its own local
+  server's origin and refuses any other.
+- **Chunked request bodies are refused.** The web app understands only
+  `Content-Length`; a request carrying `Transfer-Encoding` gets a 400 and the
+  connection is closed, rather than risk leaving unread bytes that a proxy
+  could treat as a smuggled second request. Clients that stream with chunked
+  encoding must send a length instead.
+- **The login form carries a double-submit CSRF token.** `/login` sets a
+  short-lived cookie and a matching hidden field and refuses a POST where they
+  differ. Every other state-changing form already used the per-session token.
+- **Custodian-mode confirmations open more than one record.** With a key
+  custodian, one confirmation opens every new matching record under that
+  approval, once each (previously a plate with several matching rows made
+  disclosure fail). A replay of an already-opened record, or reuse under a
+  different approval, is refused. The non-custodian path stays strictly
+  one record per confirmation. The per-approval disclosure cap still applies.
 - **`agreement_count` is sender-asserted.** The server believes it only from
   a signed, registered source and ignores it otherwise; it cannot count
   the frames itself. A compromised signing device can claim any agreement.
@@ -712,9 +732,12 @@ Every field carries weight. `approval_nonce` and `statement_digest` bind the
 proof to one approval and to the exact scope the approver signed, so it
 cannot be moved onto another approval or onto one whose row was edited after
 signing. `request_nonce` is spent once by the service, so one confirmation
-buys one disclosure. The lifetime is capped by the verifier rather than
-claimed by the caller — otherwise a compromised application would simply
-issue itself one good for a year.
+buys one disclosure — or, in custodian mode only, opens the matching
+records under one approval, once each (the non-custodian path stays strictly
+one-shot). A replay of an already-opened record is refused either way, and a
+replay under a different approval always is, confirmation or not. The lifetime is capped by the
+verifier rather than claimed by the caller — otherwise a compromised
+application would simply issue itself one good for a year.
 
 Measured against the attack it exists to stop:
 

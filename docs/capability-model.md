@@ -189,7 +189,9 @@ signature, there is no key, so there is no plaintext.
    request*: which approval, over which exact signed scope, by whom, once,
    now. The service verifies it against a requester registry it holds and the
    application does not, spends the proof's nonce so one confirmation buys
-   one disclosure, and caps the lifetime a proof may claim for itself.
+   one disclosure (in custodian mode only, one confirmation opens the
+   matching records under one approval, once each; a replay of an
+   already-opened record is still refused), and caps the lifetime a proof may claim for itself.
 
    Keys move off the host through one proof envelope covering both custodies:
 

@@ -345,16 +345,42 @@ class TestEditedScopeAndReplay(CustodianTest):
             self.open_it(statement=swapped, signature=signature,
                          proof_statement=proof_statement, proof=proof)
 
-    def test_a_proof_of_presence_is_spent_once(self):
+    def test_a_proof_of_presence_continues_the_same_disclosure(self):
+        """One confirmation authorizes one disclosure, not one record: the
+        same proof opening a SECOND record the same approval covers is the
+        officer's one disclosure continuing, not a second spend -- it must
+        succeed, and must not charge the cap again."""
+        second_id = models.insert_event(
+            self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(minutes=30)),
+            "CAM-2", 0.99, "Second Sighting", "claimed",
+            source_ref=self.source, agreement_count=3)
+        second = self.envelope(second_id)
+
         statement, signature = self.statement_for()
         proof_statement, proof = self.proof(statement)
         instance = self.custodian()
-        self.open_it(custodian_=instance, statement=statement, signature=signature,
-                     proof_statement=proof_statement, proof=proof)
+        first_result = self.open_it(custodian_=instance, statement=statement,
+                                    signature=signature, proof_statement=proof_statement,
+                                    proof=proof)
+        self.assertEqual(first_result["use_count"], 1)
+
+        second_result = self.open_it(
+            custodian_=instance, envelope=second, identity=self.identity(second),
+            statement=statement, signature=signature,
+            proof_statement=proof_statement, proof=proof)
+        self.assertEqual(second_result["fields"]["location"], "Second Sighting")
+        self.assertEqual(second_result["use_count"], 1)   # unchanged: same disclosure
+
+    def test_a_proof_of_presence_cannot_buy_a_second_disclosure(self):
+        """The same proof must still not stretch to a genuinely different
+        disclosure -- reaching the cap with fresh proofs each time refuses
+        the next one exactly as before; this guards that the continuation
+        fix above did not quietly remove the cap."""
+        instance = self.custodian(max_disclosures=1)
+        self.open_it(custodian_=instance)
         with self.assertRaises(custodian.CustodianError) as caught:
-            self.open_it(custodian_=instance, statement=statement, signature=signature,
-                         proof_statement=proof_statement, proof=proof)
-        self.assertIn("already been used", str(caught.exception))
+            self.open_it(custodian_=instance)
+        self.assertIn("already been used 1 times", str(caught.exception))
 
     def test_the_disclosure_cap_is_enforced_by_the_custodian(self):
         instance = self.custodian(max_disclosures=3)

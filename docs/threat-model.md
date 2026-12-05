@@ -164,8 +164,12 @@ requester registry it holds and the application does not.
 The proof carries the approval's nonce and the digest of the approver's exact
 signed statement, so it cannot be moved onto a different approval or onto one
 whose row was edited afterwards; its nonce is spent once, so one confirmation
-buys one disclosure; and the lifetime it may claim for itself is capped by the
-verifier, not by the caller. Measured against the same attack: with no key
+buys one disclosure -- or, in custodian mode only, opens the matching records
+under one approval, once each (the non-custodian path stays strictly
+one-shot); a replay of an already-opened record is refused either way, and a
+replay under a different approval always is, confirmation or not; and the lifetime it may claim for
+itself is capped by the verifier, not by the caller. Measured against the
+same attack: with no key
 enrolled, replaying a stored approval opened the record; with a key enrolled,
 `this disclosure needs proof that the requester is present; an approval on
 its own is not sufficient`.
