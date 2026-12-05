@@ -47,8 +47,8 @@ import threading
 from datetime import timedelta
 from urllib import error, request
 
-from . import (approvals, config, crypto_store, custody, kem, presence,  # noqa: F401
-               sealing, timeutil)
+from . import (approvals, config, crypto_store, custody, httpclient, kem,  # noqa: F401
+               presence, sealing, timeutil)
 
 MODE_LOCAL = "local"
 MODE_REMOTE = "remote"
@@ -605,8 +605,11 @@ class RemoteDisclosureService:
         req.add_header("X-JustiKey-Signature",
                        request_signature(self.client_secret, timestamp, nonce, body))
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with httpclient.open_url(req, self.timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
+        except httpclient.RedirectRefused as exc:
+            # The signed headers must not follow a redirect to another host.
+            raise DisclosureError(f"disclosure service redirected the request: {exc}") from exc
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
             raise DisclosureError(f"disclosure service refused ({exc.code}): {detail}") from exc
@@ -763,10 +766,10 @@ def load_private_key_material(db_path, create=False, kem_name=None):
 def fetch_key_info(url, timeout=None):
     """What the service will seal to: public key, key id, and suite."""
     try:
-        with request.urlopen(url.rstrip("/") + "/publickey",
-                             timeout=timeout or config.DISCLOSURE_TIMEOUT_SECONDS) as response:
+        with httpclient.open_url(url.rstrip("/") + "/publickey",
+                                 timeout or config.DISCLOSURE_TIMEOUT_SECONDS) as response:
             return json.loads(response.read().decode("utf-8"))
-    except (error.URLError, OSError, ValueError) as exc:
+    except (error.URLError, OSError, ValueError, httpclient.RedirectRefused) as exc:
         raise DisclosureError(
             f"could not fetch the disclosure public key from {url}: {exc!r}") from exc
 

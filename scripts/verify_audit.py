@@ -114,9 +114,35 @@ def load_anchor_file(path):
     return out
 
 
+class RedirectRefused(RuntimeError):
+    """The witness answered with a redirect; this verifier does not follow it."""
+
+
+class _NoRedirects(request.HTTPRedirectHandler):
+    """Refuse every redirect. A redirected witness is not the witness asked.
+
+    This is a deliberate copy of justikey/httpclient.NoRedirects. The script
+    is the independent verifier and imports nothing from the application it
+    checks, so it carries its own handler. tests/test_httpclient.py checks
+    that the two behave the same.
+    """
+
+    def _refuse(self, req, fp, code, msg, headers):
+        if fp is not None:
+            fp.close()
+        raise RedirectRefused(f"the witness answered HTTP {code} (a redirect); refusing "
+                              "to follow it")
+
+    http_error_301 = http_error_302 = http_error_303 = _refuse
+    http_error_307 = http_error_308 = _refuse
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RedirectRefused("redirects are refused")
+
+
 def fetch_witness_anchors(url, timeout=10.0):
     req = request.Request(url.rstrip("/") + "/anchors", method="GET")
-    with request.urlopen(req, timeout=timeout) as resp:
+    with request.build_opener(_NoRedirects()).open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8")).get("anchors", [])
 
 
@@ -248,7 +274,7 @@ def main():
     if args.witness:
         try:
             witness_anchors = fetch_witness_anchors(args.witness)
-        except (error.URLError, OSError, json.JSONDecodeError) as exc:
+        except (error.URLError, OSError, json.JSONDecodeError, RedirectRefused) as exc:
             report("witness", False, f"witness unreachable: {exc!r}")
         else:
             report("witness", *verify_anchors(witness_anchors, rows, key))

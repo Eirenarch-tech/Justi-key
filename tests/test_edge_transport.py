@@ -18,11 +18,13 @@ from urllib import error, request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import edge_agent as agent  # noqa: E402
 from _signing import signed_headers  # noqa: E402
 from justikey import config, crypto_store, db, edge_transport as transport  # noqa: E402
 from justikey import models, timeutil, webapp  # noqa: E402
+from redirect_harness import Listener, non_loopback_ip, redirecting_server  # noqa: E402
 
 SKIP = not crypto_store.CRYPTOGRAPHY_AVAILABLE
 
@@ -266,80 +268,6 @@ class SignedIngestByDefaultTest(_ServerTestCase):
         self.assertNotEqual(a["X-JustiKey-Nonce"], b["X-JustiKey-Nonce"])
 
 
-def _non_loopback_ip():
-    """This machine's outward-facing address, or None if it has none."""
-    import socket
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("10.255.255.255", 1))
-        ip = s.getsockname()[0]
-    except OSError:
-        return None
-    finally:
-        s.close()
-    return None if ip.startswith("127.") else ip
-
-
-class _Listener:
-    """A raw TCP listener that records every connection and every byte."""
-
-    def __init__(self, host):
-        import socket
-        self.sock = socket.socket()
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind((host, 0))
-        self.sock.listen(5)
-        self.sock.settimeout(0.2)
-        self.port = self.sock.getsockname()[1]
-        self.connections = 0
-        self.received = b""
-        self._stop = False
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def _run(self):
-        while not self._stop:
-            try:
-                conn, _ = self.sock.accept()
-            except OSError:
-                continue
-            self.connections += 1
-            conn.settimeout(0.2)
-            try:
-                self.received += conn.recv(65536)
-            except OSError:
-                pass
-            conn.close()
-
-    def close(self):
-        self._stop = True
-        self._thread.join(2)
-        self.sock.close()
-
-
-def _redirecting_server(status, location_for):
-    """A loopback http server that answers every POST with `status` + Location."""
-    import http.server
-    seen = []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            self.rfile.read(length)
-            seen.append(dict(self.headers))
-            self.send_response(status)
-            self.send_header("Location", location_for())
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def log_message(self, *a):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, seen
-
-
 class RefuseRedirectsTest(unittest.TestCase):
     """A 30x from the ingest server must never be followed.
 
@@ -354,10 +282,10 @@ class RefuseRedirectsTest(unittest.TestCase):
         self.cleanups = []
         # 127.0.0.2 is a different loopback address: a connection there is
         # still visible to this test, and it is never the ingest URL.
-        self.targets = {"loopback-alias": ("127.0.0.2", _Listener("127.0.0.2"))}
-        ip = _non_loopback_ip()
+        self.targets = {"loopback-alias": ("127.0.0.2", Listener("127.0.0.2"))}
+        ip = non_loopback_ip()
         if ip:
-            self.targets["non-loopback"] = (ip, _Listener("0.0.0.0"))
+            self.targets["non-loopback"] = (ip, Listener("0.0.0.0"))
 
     def tearDown(self):
         for _, listener in self.targets.values():
@@ -368,7 +296,7 @@ class RefuseRedirectsTest(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def _redirector(self, status, location):
-        server, seen = _redirecting_server(status, lambda: location)
+        server, seen = redirecting_server(status, lambda: location)
         self.cleanups.append(server)
         return f"http://127.0.0.1:{server.server_address[1]}", seen
 
@@ -438,7 +366,7 @@ class RefuseRedirectsTest(unittest.TestCase):
                     self.assertEqual(len(seen), 1)
         self._assert_nothing_arrived()
         for _, (_, listener) in self.targets.items():
-            self.assertNotIn(b"X-JustiKey", listener.received)
+            self.assertNotIn(b"x-justikey", listener.received.lower())
 
     def test_a_lab_unsigned_send_does_not_leak_the_bearer_key(self):
         for status in self.STATUSES:

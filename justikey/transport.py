@@ -204,7 +204,7 @@ class HttpTransport:
         import secrets
         from urllib import error, request as urlrequest
 
-        from . import servicekit, timeutil
+        from . import httpclient, servicekit, timeutil
 
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         timestamp, nonce = timeutil.now_iso(), secrets.token_urlsafe(16)
@@ -217,8 +217,11 @@ class HttpTransport:
                        servicekit.request_signature(self.client_secret, timestamp,
                                                     nonce, body))
         try:
-            with urlrequest.urlopen(req, timeout=self.timeout) as response:
+            with httpclient.open_url(req, self.timeout) as response:
                 return json.loads(response.read().decode("utf-8")), response.status
+        except httpclient.RedirectRefused as exc:
+            # The signed headers must not follow a redirect to another host.
+            raise TransportError(f"custodian redirected the request: {exc}") from exc
         except error.HTTPError as exc:
             try:
                 return json.loads(exc.read().decode("utf-8")), exc.code

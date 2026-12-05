@@ -472,20 +472,6 @@ def confirmation_map(conn, authorization_id):
     return {r["event_id"]: dict(r) for r in rows}
 
 
-def event_is_actionable(conn, event_id):
-    """A read is only actionable after a human confirms it, and never after a misread rejection."""
-    row = conn.execute(
-        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
-    return row is not None and row["review_status"] == DECISION_CONFIRMED
-
-
-def event_is_rejected(conn, event_id):
-    """True if a reviewer marked this read a misread. Durable and final."""
-    row = conn.execute(
-        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
-    return row is not None and row["review_status"] == DECISION_REJECTED
-
-
 def event_has_crop(row):
     """Whether a sealed plate-region crop is stored. Does not open it."""
     return bool(row["crop_ct"] if "crop_ct" in row.keys() else None)

@@ -271,12 +271,14 @@ def submit_to_witness(record, url, timeout=None):
 
     def _send():
         from urllib import error, request
+
+        from . import httpclient
         body = json.dumps(record).encode("utf-8")
         req = request.Request(url.rstrip("/") + "/anchors", data=body, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
-            request.urlopen(req, timeout=timeout).read()
-        except (error.URLError, OSError) as exc:
+            httpclient.open_url(req, timeout).read()
+        except (error.URLError, OSError, httpclient.RedirectRefused) as exc:
             print(f"[justikey] WARNING: witness submission failed: {exc!r}", file=sys.stderr)
 
     threading.Thread(target=_send, daemon=True).start()

@@ -22,6 +22,13 @@ def _accept(*args, **kwargs):
     return models.accept_observations(*args, agreement_trusted=True, **kwargs)
 
 
+def _confirmed(conn, event_id):
+    """True if a reviewer confirmed this read (the durable review_status)."""
+    row = conn.execute(
+        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    return row is not None and row["review_status"] == models.DECISION_CONFIRMED
+
+
 
 class ThresholdPolicyTest(unittest.TestCase):
     def setUp(self):
@@ -326,7 +333,7 @@ class VisualConfirmationTest(unittest.TestCase):
         models.record_visual_review(
             self.conn, self.auth_id, self.event_id, self.requester,
             models.DECISION_REJECTED)
-        self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
+        self.assertFalse(_confirmed(self.conn, self.event_id))
         with self.assertRaises(models.ReviewError):
             models.record_visual_review(
                 self.conn, self.auth_id, self.event_id, self.requester,

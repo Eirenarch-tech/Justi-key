@@ -121,12 +121,6 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   stays sealed rather than opening by a less safe route. Visual
   confirmation therefore works only with the in-process or remote
   disclosure service, not with the stage-5 custodian.
-- **Only the edge agent and the simulator refuse HTTP redirects so far.** The
-  disclosure-service clients (`justikey/transport.py`, `justikey/disclosure.py`),
-  `justikey/anchor.py`, `scripts/verify_audit.py` and `scripts/demo.py` still
-  follow redirects by default, and the disclosure clients send signed headers
-  (client id, timestamp, nonce, signature), which a followed redirect would
-  re-send to the new host. Point them only at URLs you control.
 - **`agreement_count` is sender-asserted.** The server believes it only from
   a signed, registered source and ignores it otherwise; it cannot count
   the frames itself. A compromised signing device can claim any agreement.
@@ -1287,8 +1281,11 @@ and [docs/retention.md](docs/retention.md).
   loopback. `--ca-file` trusts a private CA, `--pin-sha256` pins the server's
   public key, and `--client-cert`/`--client-key` add mutual TLS (the server
   takes `--tls-cert`, `--tls-key`, `--client-ca`). A certificate or pin
-  failure holds the data and sends nothing. Redirects from the ingest server
-  are refused, never followed.
+  failure holds the data and sends nothing. Every outbound HTTP client in
+  the repo (edge agent, simulator, disclosure and custodian clients, witness
+  submission, the audit verifier) refuses redirects instead of following them
+  (`justikey/httpclient.py`); the demo follows them within the app's own
+  origin only.
 - **Encrypted send buffer.** Buffered observations are AES-256-GCM
   encrypted, with the key in `JUSTIKEY_EDGE_BUFFER_KEY` or a separate key
   file, never in the buffer. Unsent observations older than 72 hours are

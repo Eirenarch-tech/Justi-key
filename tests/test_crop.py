@@ -16,6 +16,13 @@ def _accept(*args, **kwargs):
     return models.accept_observations(*args, agreement_trusted=True, **kwargs)
 
 
+def _confirmed(conn, event_id):
+    """True if a reviewer confirmed this read (the durable review_status)."""
+    row = conn.execute(
+        "SELECT review_status FROM lpr_events WHERE id=?", (event_id,)).fetchone()
+    return row is not None and row["review_status"] == models.DECISION_CONFIRMED
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -99,7 +106,7 @@ class SealedCropLifecycleTest(unittest.TestCase):
             raw = fh.read()
         self.assertNotIn(self.crop.data, raw)
         self.assertNotIn(b"ABC123", raw)
-        self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
+        self.assertFalse(_confirmed(self.conn, self.event_id))
 
     def test_a_low_certainty_read_is_dropped_without_storing_its_crop(self):
         accepted, malformed, discarded = _accept(
@@ -181,7 +188,7 @@ class SealedCropLifecycleTest(unittest.TestCase):
             self.conn, self.auth_id, self.event_id, self.requester,
             models.DECISION_REJECTED)
         self.assertTrue(changed)
-        self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
+        self.assertFalse(_confirmed(self.conn, self.event_id))
         row = self.conn.execute(
             "SELECT review_status FROM lpr_events WHERE id=?",
             (self.event_id,)).fetchone()
@@ -229,11 +236,11 @@ class SealedCropLifecycleTest(unittest.TestCase):
         models.record_visual_review(
             self.conn, self.auth_id, self.event_id, self.requester,
             models.DECISION_CONFIRMED)
-        self.assertTrue(models.event_is_actionable(self.conn, self.event_id))
+        self.assertTrue(_confirmed(self.conn, self.event_id))
         models.record_visual_review(
             self.conn, self.auth_id, self.event_id, self.requester,
             models.DECISION_REJECTED)
-        self.assertFalse(models.event_is_actionable(self.conn, self.event_id))
+        self.assertFalse(_confirmed(self.conn, self.event_id))
 
     def test_retention_deletes_the_crop_with_the_read(self):
         policy.evaluate_disclosure(self.conn, self.auth_id, "ABC123", self._user())

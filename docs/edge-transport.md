@@ -48,8 +48,16 @@ request, and keeps the batch buffered. A followed redirect would skip the
 HTTPS and pinning checks for the new host and re-send the signature headers
 (or the bearer key in lab-unsigned mode) there. The ingest URL has to be the
 final URL. The batch did reach the configured server, so a resend after the
-URL is fixed may duplicate it. `scripts/simulator.py` refuses redirects the
-same way.
+URL is fixed may duplicate it.
+
+**All outbound clients refuse redirects**, not just the edge agent: the
+simulator, the disclosure-service and custodian clients (which send signed
+headers), the witness submitter, and `scripts/verify_audit.py`. They share
+`justikey/httpclient.py`; the verifier carries its own copy so it imports
+nothing from the application it checks. The one exception is
+`scripts/demo.py`, which plays a browser against the app's own UI and follows
+a redirect only within the same scheme, host and port. A test greps the repo
+and fails if any module opens a URL with urllib's default handlers.
 
 **Pin-only TLS (`--pin-sha256` without `--ca-file`) does not check the
 certificate's expiry**, and does not check its hostname or chain either:

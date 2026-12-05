@@ -35,6 +35,7 @@ from urllib import error, parse, request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from justikey import httpclient  # noqa: E402
 from justikey.crop import render_plate  # noqa: E402
 
 DEMO_DIR = os.path.join(ROOT, "demo_data")
@@ -83,7 +84,10 @@ class Person:
         self.base, self.username, self.password = base, username, password
         self.totp_secret_fn = totp_secret_fn
         self.jar = http.cookiejar.CookieJar()
-        self.opener = request.build_opener(request.HTTPCookieProcessor(self.jar))
+        # Plays a browser against the app's own UI, which answers a login with
+        # a 303: follow redirects within this origin only, never elsewhere.
+        self.opener = httpclient.build_opener(
+            httpclient.SameOriginRedirects(), request.HTTPCookieProcessor(self.jar))
 
     def _do(self, req):
         try:
@@ -131,7 +135,7 @@ def wait_for(url, seconds=20):
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            with request.urlopen(url, timeout=1):
+            with httpclient.open_url(request.Request(url), 1):
                 return True
         except Exception:
             time.sleep(0.2)
@@ -276,7 +280,7 @@ def story(args):
         req = request.Request(base + "/ingest", data=body, method="POST",
                               headers=dict({"Content-Type": "application/json"},
                                            **signed_headers(seed.DEMO_SOURCE_KEY, api_key, body)))
-        with request.urlopen(req, timeout=30) as r:
+        with httpclient.open_url(req, 30) as r:
             resp = json.loads(r.read())
         accepted, discarded = resp.get("accepted", 0), resp.get("discarded_low_certainty", 0)
         ok(f"sample feed: {accepted} ingested, {discarded} discarded as low-certainty "

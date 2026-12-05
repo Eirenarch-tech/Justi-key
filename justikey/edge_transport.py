@@ -32,12 +32,14 @@ import urllib.request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from . import httpclient
+
 
 class TransportError(RuntimeError):
     """The send was refused by transport policy."""
 
 
-class RedirectRefused(TransportError):
+class RedirectRefused(TransportError, httpclient.RedirectRefused):
     """The server answered with a redirect, and the agent will not follow it.
 
     The request itself went to the configured URL, which passed the URL
@@ -183,30 +185,10 @@ class _PinnedHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req)
 
 
-class NoRedirects(urllib.request.HTTPRedirectHandler):
-    """Refuse every redirect, fail closed.
+class NoRedirects(httpclient.NoRedirects):
+    """The shared fail-closed handler, raising this module's error type."""
 
-    urllib's default handler would follow a 30x to any URL without applying
-    `check_ingest_url` again, and would re-send our custom headers (the HMAC
-    signature headers, or the bearer API key) to the new host. The ingest URL
-    is configured by the operator; a server does not get to choose another.
-
-    Passing this subclass to `build_opener` replaces the default
-    HTTPRedirectHandler, and every redirect status raises before
-    `redirect_request` could build a new request.
-    """
-
-    def _refuse(self, req, fp, code, msg, headers):
-        # Do not echo the Location value: it is attacker-chosen text.
-        raise RedirectRefused(
-            f"the server answered HTTP {code} (a redirect); refusing to follow it. "
-            "The ingest URL must be the final URL. Nothing was sent to the redirect target.")
-
-    http_error_301 = http_error_302 = http_error_303 = _refuse
-    http_error_307 = http_error_308 = _refuse
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise RedirectRefused("redirects are refused")
+    error_class = RedirectRefused
 
 
 def build_opener(tls=None, scheme="http"):
