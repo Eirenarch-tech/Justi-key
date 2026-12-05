@@ -122,6 +122,21 @@ class TestTamperResistance(EncryptedDatabaseTest):
         with self.assertRaises(crypto_store.WrongKeyError):
             models.search_events(self.conn, "SECRET99", *WINDOW)
 
+    def test_ciphertext_cannot_be_swapped_between_a_same_camera_same_second_collision(self):
+        """(table, column, captured_at, camera_id) alone cannot tell two
+        observations apart when a camera reports two vehicles in the same
+        capture second -- plausible for second-resolution ALPR feeds. The
+        per-row record_uid in the AAD is what still catches the swap."""
+        self.add(plate="SECRET99", captured="2026-08-31T12:00:00Z", camera="CAM-1")
+        self.add(plate="DECOY11", captured="2026-08-31T12:00:00Z", camera="CAM-1")
+        rows = self.conn.execute(
+            "SELECT id, plate_ct, plate_index FROM lpr_events ORDER BY id").fetchall()
+        self.conn.execute(
+            "UPDATE lpr_events SET plate_ct=?, plate_index=? WHERE id=?",
+            (rows[0]["plate_ct"], rows[0]["plate_index"], rows[1]["id"]))
+        with self.assertRaises(crypto_store.WrongKeyError):
+            models.search_events(self.conn, "SECRET99", *WINDOW)
+
     def test_altered_ciphertext_is_refused_not_guessed(self):
         self.add()
         row = self.conn.execute("SELECT id, plate_ct FROM lpr_events").fetchone()

@@ -153,8 +153,23 @@ class FieldCipher:
 # AAD construction: bind a ciphertext to the row it belongs to
 # ---------------------------------------------------------------------------
 
-def event_aad(column, captured_at, camera_id):
-    return f"lpr_events:{column}:{captured_at}:{camera_id or ''}"
+def event_aad(column, captured_at, camera_id, record_uid=None):
+    """Bind a legacy field ciphertext to its row.
+
+    `record_uid` is newer than this table's encrypted rows: a row written
+    before it existed has none stored, and its ciphertext was sealed without
+    it, so passing None here reproduces that exact AAD rather than refusing
+    every record already at rest. Passing the row's own `record_uid`, as
+    every INSERT now does, additionally binds the ciphertext to a value
+    unique per row -- (table, column, captured_at, camera_id) alone cannot
+    distinguish two observations from the same camera in the same capture
+    second, so without this a row with write access to the database could
+    swap plate/location ciphertext between such rows without breaking the
+    GCM tag (sealing.py's per-record AAD already includes record_uid for
+    exactly this reason).
+    """
+    base = f"lpr_events:{column}:{captured_at}:{camera_id or ''}"
+    return f"{base}:{record_uid}" if record_uid else base
 
 
 def user_aad(column, username):

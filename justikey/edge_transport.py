@@ -226,6 +226,21 @@ def urlopen(req, timeout, tls=None):
     return build_opener(tls, scheme).open(req, timeout=timeout)
 
 
+def urlopen_unpinned(req_or_url, timeout, allow_insecure=False):
+    """`urlopen`, for a caller with no certificate pin of its own to check.
+
+    Used by the disclosure/custodian HTTP clients, which authenticate each
+    request with an HMAC signature rather than negotiating TLS themselves.
+    Still refuses plain HTTP to a non-loopback host and still refuses every
+    redirect -- the same two checks `urlopen` makes, just without pinning,
+    since these callers have no pin to enforce. `req_or_url` may be a
+    `urllib.request.Request` (so headers are sent) or a plain URL string.
+    """
+    full_url = req_or_url.full_url if hasattr(req_or_url, "full_url") else req_or_url
+    check_ingest_url(full_url, allow_insecure=allow_insecure)
+    return urllib.request.build_opener(NoRedirects()).open(req_or_url, timeout=timeout)
+
+
 # ---------------------------------------------------------------------------
 # 3. Encrypted send buffer, key outside the file
 # ---------------------------------------------------------------------------

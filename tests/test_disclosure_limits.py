@@ -222,6 +222,89 @@ class TestUsageStore(ApprovalFixture):
         self.assertTrue(ok)
         self.assertEqual(count, 1)
 
+    def test_one_presence_proof_continues_the_same_disclosure(self):
+        """One human confirmation backs one disclosure, not one record: a
+        second claim under the SAME approval nonce and presence proof, for a
+        DIFFERENT record, is the custodian opening another match the approval
+        already covers, not a second spend -- the count must not move."""
+        store = self.store()
+        future = timeutil.to_canonical(self.now + timedelta(days=1))
+        ok, count, reason = store.claim(
+            "approval-a", 1, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future, allow_continuation=True, record_uid="record-1")
+        self.assertTrue(ok)
+        self.assertEqual(count, 1)
+        self.assertIsNone(reason)
+
+        ok, count, reason = store.claim(
+            "approval-a", 1, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future, allow_continuation=True, record_uid="record-2")
+        self.assertTrue(ok)
+        self.assertEqual(count, 1)          # unchanged -- not a second spend
+        self.assertIsNone(reason)
+
+    def test_the_same_record_replayed_under_the_same_proof_is_still_refused(self):
+        """Continuation is for the NEXT matching record, not a free replay of
+        one already opened -- re-presenting the identical record is exactly
+        the attack presence proofs exist to stop, continuation or not."""
+        store = self.store()
+        future = timeutil.to_canonical(self.now + timedelta(days=1))
+        ok, count, _ = store.claim(
+            "approval-a", 1, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future, allow_continuation=True, record_uid="record-1")
+        self.assertTrue(ok)
+        self.assertEqual(count, 1)
+
+        ok, count, reason = store.claim(
+            "approval-a", 1, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future, allow_continuation=True, record_uid="record-1")
+        self.assertFalse(ok)
+        self.assertEqual(count, 0)
+        self.assertIn("already been used", reason)
+
+    def test_without_allow_continuation_a_repeat_claim_is_still_a_replay(self):
+        """The default must stay the strict, pre-existing behavior: callers
+        that never opted into the custodian's per-record call shape (the
+        non-custodian disclosure path, among others) still get one claim per
+        proof, full stop."""
+        store = self.store()
+        future = timeutil.to_canonical(self.now + timedelta(days=1))
+        ok, _, _ = store.claim("approval-a", 1, future, 10,
+                               presence_nonce="proof-1", presence_expires_at=future)
+        self.assertTrue(ok)
+        ok, count, reason = store.claim(
+            "approval-a", 1, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future)           # allow_continuation defaults False
+        self.assertFalse(ok)
+        self.assertEqual(count, 0)
+        self.assertIn("already been used", reason)
+
+    def test_a_presence_proof_cannot_authorize_a_different_approval(self):
+        """The same confirmation replayed against a DIFFERENT approval nonce
+        is genuine reuse -- someone's one confirmation must not be stretched
+        to pay for a disclosure they never confirmed."""
+        store = self.store()
+        future = timeutil.to_canonical(self.now + timedelta(days=1))
+        ok, _, _ = store.claim("approval-a", 1, future, 10,
+                               presence_nonce="proof-1", presence_expires_at=future)
+        self.assertTrue(ok)
+
+        ok, count, reason = store.claim(
+            "approval-b", 2, future, 10, presence_nonce="proof-1",
+            presence_expires_at=future)
+        self.assertFalse(ok)
+        self.assertEqual(count, 0)
+        self.assertIn("already been used", reason)
+        # And the second approval's own count was never touched.
+        conn = db.get_connection(self.path)
+        try:
+            row = conn.execute(
+                "SELECT disclosure_count FROM authorization_usage WHERE nonce=?",
+                ("approval-b",)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNone(row)
+
 
 @unittest.skipIf(SKIP, "sealing requires the cryptography package")
 class TestTransportReplayOverHttp(ApprovalFixture):

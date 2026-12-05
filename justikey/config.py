@@ -67,6 +67,12 @@ DISCLOSURE_PUBLIC_KEY = os.environ.get("JUSTIKEY_DISCLOSURE_PUBLIC_KEY") or None
 DISCLOSURE_CLIENT_ID = os.environ.get("JUSTIKEY_DISCLOSURE_CLIENT_ID", "justikey-app")
 DISCLOSURE_CLIENT_SECRET = os.environ.get("JUSTIKEY_DISCLOSURE_CLIENT_SECRET") or None
 DISCLOSURE_TIMEOUT_SECONDS = float(os.environ.get("JUSTIKEY_DISCLOSURE_TIMEOUT", 10.0))
+# justikey/transport.py's HttpTransport, and RemoteDisclosureService below,
+# are documented as development/process-test transports -- production talks
+# to the custodian over vsock instead, which has no network to downgrade to.
+# Plain http:// to a non-loopback disclosure/custodian URL is refused unless
+# this is set, same as the edge agent's --lab-allow-insecure-http.
+DISCLOSURE_ALLOW_INSECURE_HTTP = os.environ.get("JUSTIKEY_DISCLOSURE_ALLOW_INSECURE_HTTP", "0") == "1"
 
 # The blind-index key. Plates are low-entropy, so whoever holds this can
 # enumerate them offline against the stored indexes without decrypting
