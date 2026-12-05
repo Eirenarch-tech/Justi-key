@@ -59,8 +59,9 @@ signed requests, HTTPS off the box, and an encrypted send buffer.
    request (timestamp, nonce, body digest), and ingest refuses unsigned
    requests by default, refuses replays and stale timestamps, and will not
    let a signing source be downgraded to bearer. The agent refuses plain
-   HTTP to any non-loopback address and supports a private CA, a pinned
-   server public key, and optional mutual TLS. What remains: the signing
+   HTTP to any non-loopback address, refuses to follow any redirect, and
+   supports a private CA, a pinned server public key, and optional mutual
+   TLS. What remains: the signing
    secret lives on the box and is as safe as that box; a signature proves
    the sender holds the secret, not that it is a particular physical
    device (a TPM-held device key is future work); and a lab override

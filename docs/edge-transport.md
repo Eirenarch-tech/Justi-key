@@ -42,6 +42,15 @@ insecure-http` is the only way through, and it is for a lab network.
 
 A certificate or pin failure sends nothing and keeps the data buffered.
 
+**Redirects are refused.** If the ingest server answers with a redirect
+(301, 302, 303, 307 or 308), the agent raises an error, builds no second
+request, and keeps the batch buffered. A followed redirect would skip the
+HTTPS and pinning checks for the new host and re-send the signature headers
+(or the bearer key in lab-unsigned mode) there. The ingest URL has to be the
+final URL. The batch did reach the configured server, so a resend after the
+URL is fixed may duplicate it. `scripts/simulator.py` refuses redirects the
+same way.
+
 **Pin-only TLS (`--pin-sha256` without `--ca-file`) does not check the
 certificate's expiry**, and does not check its hostname or chain either:
 the pinned public key is the only trust anchor. An expired certificate whose

@@ -356,6 +356,13 @@ def flush(buffer, url, api_key, batch_size, timeout=10, key_id=None, tls=None,
         try:
             with transport.urlopen(req, timeout, tls) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
+        except transport.RedirectRefused as exc:
+            # Never followed, never retried to elsewhere. The server did get
+            # the batch at the configured URL, so hold it (a resend may
+            # duplicate) and say loudly that the ingest URL is wrong or the
+            # server is misbehaving.
+            print(f"  {exc} {len(pending)} observation(s) held", file=sys.stderr)
+            break
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:200]
             if exc.code in (401, 403):
