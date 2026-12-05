@@ -264,11 +264,17 @@ class TestWitnessUrlPolicy(unittest.TestCase):
         self.assertEqual(received, [{"seq": 7}])
 
     def test_the_override_flag_allows_remote_plain_http_and_warns(self):
+        timeout = 1
         captured = self._capture_stderr()
         anchor.submit_to_witness(
-            {"seq": 1}, "http://192.0.2.1:1", timeout=1, allow_insecure=True)
+            {"seq": 1}, "http://192.0.2.1:1", timeout=timeout, allow_insecure=True)
         import time
-        time.sleep(0.5)
+        # The background thread's own connect attempt can legitimately take
+        # up to `timeout` to fail (how fast varies by host/network stack --
+        # the sandbox this was written in fails fast; a CI runner may not),
+        # so the wait here must clear that, not just the no-network refusal
+        # path the other tests in this class check.
+        time.sleep(timeout + 2)
         output = captured.getvalue()
         self.assertIn("WARNING: plain HTTP is allowed to a non-loopback witness", output)
         # And it actually attempted the network this time, rather than
