@@ -121,6 +121,11 @@ itself is not a surprise.
   timer (see [retention.md](retention.md)); a database you do not run the
   server against is not purged. `camera_id` and `captured_at` are
   plaintext until the purge deletes the row. Audit entries are kept.
+- **Only the edge agent and the simulator refuse HTTP redirects so far.** The
+  disclosure-service clients (`transport.py`, `disclosure.py`), `anchor.py`,
+  `verify_audit.py` and `demo.py` still follow redirects by default, and the
+  disclosure clients send signed headers, which a followed redirect would
+  re-send to the new host.
 - **`agreement_count` is sender-asserted.** Ingest believes it only from a
   registered source with a verified signature, and treats it as one read
   otherwise (so the read is discarded). A signing device that lies about it

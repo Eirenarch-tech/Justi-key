@@ -121,6 +121,12 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   stays sealed rather than opening by a less safe route. Visual
   confirmation therefore works only with the in-process or remote
   disclosure service, not with the stage-5 custodian.
+- **Only the edge agent and the simulator refuse HTTP redirects so far.** The
+  disclosure-service clients (`justikey/transport.py`, `justikey/disclosure.py`),
+  `justikey/anchor.py`, `scripts/verify_audit.py` and `scripts/demo.py` still
+  follow redirects by default, and the disclosure clients send signed headers
+  (client id, timestamp, nonce, signature), which a followed redirect would
+  re-send to the new host. Point them only at URLs you control.
 - **`agreement_count` is sender-asserted.** The server believes it only from
   a signed, registered source and ignores it otherwise; it cannot count
   the frames itself. A compromised signing device can claim any agreement.
