@@ -712,9 +712,11 @@ Every field carries weight. `approval_nonce` and `statement_digest` bind the
 proof to one approval and to the exact scope the approver signed, so it
 cannot be moved onto another approval or onto one whose row was edited after
 signing. `request_nonce` is spent once by the service, so one confirmation
-buys one disclosure. The lifetime is capped by the verifier rather than
-claimed by the caller — otherwise a compromised application would simply
-issue itself one good for a year.
+opens the matching records under one approval, once each — a replay of an
+already-opened record is still refused, and a replay under a different
+approval always is, confirmation or not. The lifetime is capped by the
+verifier rather than claimed by the caller — otherwise a compromised
+application would simply issue itself one good for a year.
 
 Measured against the attack it exists to stop:
 
