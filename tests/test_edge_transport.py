@@ -332,6 +332,8 @@ def _redirecting_server(status, location_for):
             self.send_header("Content-Length", "0")
             self.end_headers()
 
+        do_GET = do_POST  # GET clients (public-key fetch, witness read) too
+
         def log_message(self, *a):
             pass
 
@@ -469,6 +471,66 @@ class RefuseRedirectsTest(unittest.TestCase):
         with self.assertRaises(transport.RedirectRefused):
             simulator.send(url, "k", {"plate": "ABC123"})
         self._assert_nothing_arrived()
+
+    def test_the_simulator_refuses_plain_http_off_the_box(self):
+        import simulator
+        # 203.0.113.0/24 is TEST-NET-3: the policy check refuses before any
+        # connection is attempted.
+        with self.assertRaises(transport.TransportError) as ctx:
+            simulator.send("http://203.0.113.9:8080", "k", {"plate": "ABC123"},
+                           key_id="gate")
+        self.assertIn("plain HTTP", str(ctx.exception))
+        with self.assertRaises(transport.TransportError):
+            simulator.send("ftp://127.0.0.1/", "k", {"plate": "ABC123"})
+        # Loopback stays allowed (it reaches the redirector, which then refuses).
+        url, _ = self._redirector(302, "http://127.0.0.1:1/x")
+        with self.assertRaises(transport.RedirectRefused):
+            simulator.send(url, "k", {"plate": "ABC123"})
+
+    def test_the_disclosure_clients_refuse_redirects(self):
+        from justikey import disclosure, transport as custodian_transport
+        host, listener = self.targets["loopback-alias"]
+        for status in self.STATUSES:
+            with self.subTest(status=status):
+                url, seen = self._redirector(status, f"http://{host}:{listener.port}/x")
+                with self.assertRaises(disclosure.DisclosureError):
+                    disclosure.fetch_key_info(url)
+                with self.assertRaises(disclosure.DisclosureError):
+                    disclosure.RemoteDisclosureService(url, "app", "secret")._post("/open", {})
+                with self.assertRaises(custodian_transport.TransportError):
+                    custodian_transport.HttpTransport(url, "app", "secret").request("open", {})
+                self.assertGreaterEqual(len(seen), 1)
+        self._assert_nothing_arrived()
+
+    def test_the_witness_clients_refuse_redirects(self):
+        import time
+        import verify_audit
+        from justikey import anchor
+        host, listener = self.targets["loopback-alias"]
+        url, seen = self._redirector(302, f"http://{host}:{listener.port}/anchors")
+        with self.assertRaises(ValueError):
+            verify_audit.fetch_witness_anchors(url)
+        with self.assertRaises(ValueError):
+            verify_audit.fetch_witness_anchors("file:///etc/passwd")
+        anchor.submit_to_witness({"seq": 1}, url, timeout=3)
+        time.sleep(0.5)
+        self.assertEqual(len(seen), 2)      # one GET, one POST: nothing after either
+        self._assert_nothing_arrived()
+
+    def test_the_demo_browser_follows_only_its_own_origin(self):
+        import demo
+        base = "http://127.0.0.1:9000"
+        handler = demo._SameOriginRedirects(base)
+        req = request.Request(base + "/login", method="POST", data=b"x")
+        headers = {}
+        self.assertIsNotNone(handler.redirect_request(
+            req, None, 303, "See Other", headers, base + "/dashboard"))
+        with self.assertRaises(transport.RedirectRefused):
+            handler.redirect_request(req, None, 303, "See Other", headers,
+                                     "http://127.0.0.2:9000/dashboard")
+        with self.assertRaises(transport.RedirectRefused):
+            handler.redirect_request(req, None, 303, "See Other", headers,
+                                     "http://127.0.0.1:9001/dashboard")
 
 
 @unittest.skipIf(SKIP, "signing sources require encryption at rest")

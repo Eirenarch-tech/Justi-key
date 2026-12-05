@@ -226,6 +226,20 @@ def urlopen(req, timeout, tls=None):
     return build_opener(tls, scheme).open(req, timeout=timeout)
 
 
+def urlopen_no_redirect(req_or_url, timeout):
+    """Open an http(s) URL or Request, refusing every redirect.
+
+    The floor every outbound client in this codebase sits on, including those
+    that carry no plate data and so have no URL policy of their own (anchor
+    checkpoints to the witness). Only http and https are opened: urllib would
+    otherwise also open file: and ftp: URLs.
+    """
+    full_url = req_or_url.full_url if hasattr(req_or_url, "full_url") else req_or_url
+    if urllib.parse.urlparse(full_url).scheme not in ("http", "https"):
+        raise TransportError(f"unsupported URL scheme: {full_url!r}")
+    return urllib.request.build_opener(NoRedirects()).open(req_or_url, timeout=timeout)
+
+
 def urlopen_unpinned(req_or_url, timeout, allow_insecure=False):
     """`urlopen`, for a caller with no certificate pin of its own to check.
 
@@ -238,7 +252,7 @@ def urlopen_unpinned(req_or_url, timeout, allow_insecure=False):
     """
     full_url = req_or_url.full_url if hasattr(req_or_url, "full_url") else req_or_url
     check_ingest_url(full_url, allow_insecure=allow_insecure)
-    return urllib.request.build_opener(NoRedirects()).open(req_or_url, timeout=timeout)
+    return urlopen_no_redirect(req_or_url, timeout)
 
 
 # ---------------------------------------------------------------------------

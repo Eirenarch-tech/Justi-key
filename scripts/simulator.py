@@ -48,7 +48,7 @@ def build_observation(forced_plate=None):
     }
 
 
-def send(base_url, api_key, observation, timeout=5, key_id=None):
+def send(base_url, api_key, observation, timeout=5, key_id=None, allow_insecure_http=False):
     body = json.dumps(observation).encode("utf-8")
     req = request.Request(f"{base_url.rstrip('/')}/ingest", data=body, method="POST")
     req.add_header("Content-Type", "application/json")
@@ -58,10 +58,11 @@ def send(base_url, api_key, observation, timeout=5, key_id=None):
     else:
         req.add_header("X-API-Key", api_key)
     try:
-        # No redirects: the signature headers or API key must not follow a
-        # 30x to another host.
-        with transport.build_opener(scheme=base_url.split(":", 1)[0].lower()).open(
-                req, timeout=timeout) as resp:
+        # Same policy as the edge agent: plain HTTP only to this machine
+        # (unless the lab flag is given), TLS verified, and no redirects, so
+        # the signature headers or API key cannot follow a 30x to another host.
+        tls = transport.TLSSettings(allow_insecure_http=allow_insecure_http)
+        with transport.urlopen(req, timeout, tls) as resp:
             return resp.status, resp.read().decode("utf-8")
     except error.HTTPError as e:
         return e.code, e.read().decode("utf-8")
@@ -76,13 +77,20 @@ def main():
     parser.add_argument("--plate", help="Force every observation to use this plate")
     parser.add_argument("--key-id", help="source key (required by default: ingest refuses unsigned requests); signs instead of "
                                          "sending the secret (hmac sources)")
+    parser.add_argument("--lab-allow-insecure-http", action="store_true",
+                        help="LAB ONLY: allow plain http:// to a non-local host")
     args = parser.parse_args()
 
     sent = 0
     try:
         while args.count == 0 or sent < args.count:
             obs = build_observation(args.plate)
-            status, resp_body = send(args.url, args.api_key, obs, key_id=args.key_id)
+            try:
+                status, resp_body = send(args.url, args.api_key, obs, key_id=args.key_id,
+                                         allow_insecure_http=args.lab_allow_insecure_http)
+            except transport.TransportError as exc:
+                print(f"refused: {exc}", file=sys.stderr)
+                sys.exit(2)
             print(f"[{sent + 1}] {obs['plate']} @ {obs['location']} -> HTTP {status}")
             if status >= 400:
                 print(f"    error: {resp_body}")
