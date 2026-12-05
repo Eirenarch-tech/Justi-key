@@ -60,6 +60,12 @@ class NoRedirects(urllib.request.HTTPRedirectHandler):
 class SameOriginRedirects(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only within the same scheme, host and port."""
 
+    # Python 3.10's handler has no 308 method (3.11 added it as a 302 alias), so a
+    # 308 would fall through to a plain HTTPError there. Treat it like 301/302/303
+    # on every version so the origin check below always runs.
+    if not hasattr(urllib.request.HTTPRedirectHandler, "http_error_308"):
+        http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
     @staticmethod
     def _origin(url):
         p = urllib.parse.urlsplit(url)
