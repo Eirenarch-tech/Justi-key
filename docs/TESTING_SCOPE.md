@@ -121,7 +121,7 @@ itself is not a surprise.
   timer (see [retention.md](retention.md)); a database you do not run the
   server against is not purged. `camera_id` and `captured_at` are
   plaintext until the purge deletes the row. Audit entries are kept.
-- **Every outbound HTTP client refuses redirects.** The edge agent, the
+- **Every outbound HTTP client except the demo's scripted browser (same-origin only) refuses redirects.** The edge agent, the
   simulator, the disclosure clients (`transport.py`, `disclosure.py`),
   `anchor.py` and `verify_audit.py` use a no-redirect opener; the plate-carrying
   ones also refuse plain HTTP off the box. `demo.py`'s scripted browser follows
