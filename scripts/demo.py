@@ -104,9 +104,16 @@ class Person:
         expect(m, "no CSRF token on page")
         return m.group(1)
 
+    def login_csrf(self, html):
+        m = re.search(r'name="login_csrf_token" value="([^"]+)"', html)
+        expect(m, "no login CSRF token on page")
+        return m.group(1)
+
     def login(self):
         from justikey import crypto_utils
-        self.post("/login", {"username": self.username, "password": self.password})
+        _, login_html, _ = self.get("/login")
+        self.post("/login", {"username": self.username, "password": self.password,
+                             "login_csrf_token": self.login_csrf(login_html)})
         _, html, _ = self.get("/login/totp")
         code = crypto_utils.totp_now(self.totp_secret_fn(self.username))
         status, html, url = self.post("/login/totp", {"csrf_token": self.csrf(html), "code": code})

@@ -174,14 +174,49 @@ class _PinnedHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect, rather than silently following it.
+
+    `build_opener()` installs a redirect handler by default, which re-enters
+    the opener directly -- bypassing both `check_ingest_url` (so a 30x to a
+    plain http:// host downgrades the connection after the fact) and the pin
+    (so a 30x to a different https:// host with its own CA-valid certificate
+    is followed whenever no pin is configured, forwarding every header this
+    request carries -- including the signed-request or API-key header --
+    except Content-Length/Content-Type, which is all urllib strips). An
+    ingest endpoint has no legitimate reason to redirect a sensor's POST, so
+    refuse rather than trying to make following one safe.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise TransportError(
+            f"refusing to follow a {code} redirect to {newurl!r}: an ingest endpoint "
+            "must not redirect a sensor request")
+
+
 def urlopen(req, timeout, tls=None):
     """Open `req` under the transport policy. Raises TransportError first."""
     tls = tls or TLSSettings()
     check_ingest_url(req.full_url, allow_insecure=tls.allow_insecure_http)
-    handlers = []
+    handlers = [_NoRedirectHandler()]
     if urllib.parse.urlparse(req.full_url).scheme == "https":
         handlers.append(_PinnedHandler(tls.context(), tls.pin))
     return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def urlopen_unpinned(req_or_url, timeout, allow_insecure=False):
+    """`urlopen`, for a caller with no certificate pin of its own to check.
+
+    Used by the disclosure/custodian HTTP clients, which authenticate each
+    request with an HMAC signature rather than negotiating TLS themselves.
+    Still refuses plain HTTP to a non-loopback host and still refuses every
+    redirect -- the same two checks `urlopen` makes, just without pinning,
+    since these callers have no pin to enforce. `req_or_url` may be a
+    `urllib.request.Request` (so headers are sent) or a plain URL string.
+    """
+    full_url = req_or_url.full_url if hasattr(req_or_url, "full_url") else req_or_url
+    check_ingest_url(full_url, allow_insecure=allow_insecure)
+    return urllib.request.build_opener(_NoRedirectHandler()).open(req_or_url, timeout=timeout)
 
 
 # ---------------------------------------------------------------------------

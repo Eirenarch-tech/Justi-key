@@ -20,6 +20,7 @@ encryption, and it cuts both ways.
 """
 import argparse
 import os
+import secrets
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -63,17 +64,21 @@ def main():
         conn.execute("BEGIN IMMEDIATE")
         try:
             for row in conn.execute(
-                    "SELECT id, plate, location, captured_at, camera_id FROM lpr_events "
-                    "WHERE plate <> ''").fetchall():
+                    "SELECT id, plate, location, captured_at, camera_id, record_uid "
+                    "FROM lpr_events WHERE plate <> ''").fetchall():
+                # A fresh record_uid, if this row predates one, binds its new
+                # ciphertext to this row specifically rather than only to its
+                # table/column/time/camera -- see crypto_store.event_aad.
+                record_uid = row["record_uid"] or secrets.token_hex(16)
                 conn.execute(
                     "UPDATE lpr_events SET plate='', location=NULL, plate_index=?, "
-                    "plate_ct=?, location_ct=? WHERE id=?",
+                    "plate_ct=?, location_ct=?, record_uid=? WHERE id=?",
                     (cipher.blind_index(row["plate"]),
                      cipher.encrypt(row["plate"], crypto_store.event_aad(
-                         "plate", row["captured_at"], row["camera_id"])),
+                         "plate", row["captured_at"], row["camera_id"], record_uid)),
                      cipher.encrypt(row["location"], crypto_store.event_aad(
-                         "location", row["captured_at"], row["camera_id"])),
-                     row["id"]))
+                         "location", row["captured_at"], row["camera_id"], record_uid)),
+                     record_uid, row["id"]))
 
             for row in conn.execute(
                     "SELECT id, username, totp_secret FROM users "

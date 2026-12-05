@@ -47,8 +47,8 @@ import threading
 from datetime import timedelta
 from urllib import error, request
 
-from . import (approvals, config, crypto_store, custody, kem, presence,  # noqa: F401
-               sealing, timeutil)
+from . import (approvals, config, crypto_store, custody, edge_transport, kem,  # noqa: F401
+               presence, sealing, timeutil)
 
 MODE_LOCAL = "local"
 MODE_REMOTE = "remote"
@@ -113,7 +113,8 @@ class UsageStore:
         return db.get_connection(self.db_path)
 
     def claim(self, nonce, authorization_id, expires_at, limit,
-              presence_nonce=None, presence_expires_at=None):
+              presence_nonce=None, presence_expires_at=None, allow_continuation=False,
+              record_uid=None):
         """Spend everything one disclosure consumes, or nothing. Returns
         (ok, count, reason).
 
@@ -134,22 +135,67 @@ class UsageStore:
 
         The uniqueness constraint is the backstop. It is the one that holds
         when the reasoning does not.
+
+        One human confirmation authorizes one disclosure -- not one record.
+        But only the custodian's call shape ever spans more than one claim()
+        call per disclosure: the non-custodian path already claims exactly
+        once per /disclose call and opens every matching row locally in that
+        same call, so for it a second claim() with the same presence proof
+        is always a genuine replay of a FINISHED disclosure, and must still
+        be refused outright -- the default here preserves exactly that.
+
+        `allow_continuation=True` (with `record_uid`) is for a caller whose
+        own call shape, like the custodian's, legitimately spans one claim()
+        per matching record under one proof. Re-presenting the SAME presence
+        proof under the SAME approval nonce is then recognized as that one
+        already-paid disclosure continuing -- but only for a `record_uid`
+        this proof has not already opened. A record it HAS already opened is
+        a replay of a completed `open()`, refused exactly like any other
+        reuse of a spent proof; `presence_nonce_records` is what makes "new
+        record" and "replay of an old one" distinguishable at all, since
+        presence_nonces alone only says the proof, not which records.
         """
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 now = timeutil.now_iso()
+                continuing = False
                 if presence_nonce is not None:
                     conn.execute("DELETE FROM presence_nonces WHERE expires_at < ?", (now,))
                     spent = conn.execute(
-                        "INSERT OR IGNORE INTO presence_nonces (nonce, expires_at, used_at) "
-                        "VALUES (?,?,?)",
-                        (presence_nonce, presence_expires_at or expires_at, now))
-                    if spent.rowcount != 1:
-                        conn.execute("COMMIT")
-                        return False, 0, ("this proof of presence has already been used; "
-                                          "the requester must confirm again")
+                        "INSERT OR IGNORE INTO presence_nonces "
+                        "(nonce, expires_at, used_at, claimed_for_nonce) VALUES (?,?,?,?)",
+                        (presence_nonce, presence_expires_at or expires_at, now, nonce))
+                    if spent.rowcount == 1:
+                        if allow_continuation and record_uid is not None:
+                            conn.execute(
+                                "INSERT INTO presence_nonce_records "
+                                "(presence_nonce, record_uid) VALUES (?,?)",
+                                (presence_nonce, record_uid))
+                    else:
+                        existing = conn.execute(
+                            "SELECT claimed_for_nonce FROM presence_nonces WHERE nonce=?",
+                            (presence_nonce,)).fetchone()
+                        if (not allow_continuation or record_uid is None
+                                or existing is None or existing["claimed_for_nonce"] != nonce):
+                            conn.execute("COMMIT")
+                            return False, 0, ("this proof of presence has already been used; "
+                                              "the requester must confirm again")
+                        opened_already = conn.execute(
+                            "SELECT 1 FROM presence_nonce_records "
+                            "WHERE presence_nonce=? AND record_uid=?",
+                            (presence_nonce, record_uid)).fetchone()
+                        if opened_already is not None:
+                            conn.execute("COMMIT")
+                            return False, 0, ("this proof of presence has already been used "
+                                              "for this record; the requester must confirm "
+                                              "again")
+                        conn.execute(
+                            "INSERT INTO presence_nonce_records "
+                            "(presence_nonce, record_uid) VALUES (?,?)",
+                            (presence_nonce, record_uid))
+                        continuing = True
 
                 row = conn.execute(
                     "SELECT disclosure_count, expires_at FROM authorization_usage "
@@ -158,6 +204,11 @@ class UsageStore:
                     conn.execute("ROLLBACK")
                     return False, row["disclosure_count"], "approval has expired"
                 count = row["disclosure_count"] if row else 0
+                if continuing:
+                    # Already paid for by this exact proof; just report the
+                    # count the first claim in this disclosure established.
+                    conn.execute("COMMIT")
+                    return True, count, None
                 if limit > 0 and count >= limit:
                     # Rolled back, not committed: a request refused by the cap
                     # must not also cost the requester their confirmation.
@@ -269,6 +320,9 @@ class UsageStore:
             now = timeutil.now_iso()
             conn.execute("DELETE FROM authorization_usage WHERE expires_at < ?", (now,))
             conn.execute("DELETE FROM presence_nonces WHERE expires_at < ?", (now,))
+            conn.execute(
+                "DELETE FROM presence_nonce_records WHERE presence_nonce NOT IN "
+                "(SELECT nonce FROM presence_nonces)")
         finally:
             conn.close()
 
@@ -605,8 +659,12 @@ class RemoteDisclosureService:
         req.add_header("X-JustiKey-Signature",
                        request_signature(self.client_secret, timestamp, nonce, body))
         try:
-            with request.urlopen(req, timeout=self.timeout) as response:
+            with edge_transport.urlopen_unpinned(
+                    req, timeout=self.timeout,
+                    allow_insecure=config.DISCLOSURE_ALLOW_INSECURE_HTTP) as response:
                 return json.loads(response.read().decode("utf-8"))
+        except edge_transport.TransportError as exc:
+            raise DisclosureError(f"disclosure service transport refused: {exc}") from exc
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
             raise DisclosureError(f"disclosure service refused ({exc.code}): {detail}") from exc
@@ -761,11 +819,24 @@ def load_private_key_material(db_path, create=False, kem_name=None):
 
 
 def fetch_key_info(url, timeout=None):
-    """What the service will seal to: public key, key id, and suite."""
+    """What the service will seal to: public key, key id, and suite.
+
+    Guarded the same way as every other call to this service: plain http to
+    a non-loopback host is refused, and so is a redirect. A redirect here
+    would be worse than the ones elsewhere in this module -- the application
+    trusts whatever public key comes back and seals every future record to
+    it, so an unguarded fetch would let anything on the path to this URL
+    hand out its own key and quietly become the archive's disclosure key.
+    """
     try:
-        with request.urlopen(url.rstrip("/") + "/publickey",
-                             timeout=timeout or config.DISCLOSURE_TIMEOUT_SECONDS) as response:
+        with edge_transport.urlopen_unpinned(
+                url.rstrip("/") + "/publickey",
+                timeout=timeout or config.DISCLOSURE_TIMEOUT_SECONDS,
+                allow_insecure=config.DISCLOSURE_ALLOW_INSECURE_HTTP) as response:
             return json.loads(response.read().decode("utf-8"))
+    except edge_transport.TransportError as exc:
+        raise DisclosureError(
+            f"could not fetch the disclosure public key from {url}: transport refused: {exc}") from exc
     except (error.URLError, OSError, ValueError) as exc:
         raise DisclosureError(
             f"could not fetch the disclosure public key from {url}: {exc!r}") from exc

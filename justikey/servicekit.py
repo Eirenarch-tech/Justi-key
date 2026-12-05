@@ -53,9 +53,16 @@ CREATE TABLE IF NOT EXISTS webauthn_counters (
 CREATE TABLE IF NOT EXISTS presence_nonces (
     nonce TEXT PRIMARY KEY,
     expires_at TEXT NOT NULL,
-    used_at TEXT NOT NULL
+    used_at TEXT NOT NULL,
+    claimed_for_nonce TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_presence_nonces_expiry ON presence_nonces(expires_at);
+
+CREATE TABLE IF NOT EXISTS presence_nonce_records (
+    presence_nonce TEXT NOT NULL,
+    record_uid TEXT NOT NULL,
+    PRIMARY KEY (presence_nonce, record_uid)
+);
 
 CREATE TABLE IF NOT EXISTS transport_nonces (
     nonce TEXT PRIMARY KEY,
@@ -81,6 +88,15 @@ def init_ledger(path):
     conn = db.get_connection(path)
     try:
         conn.executescript(SERVICE_SCHEMA)
+        # Additive, for a ledger created before claimed_for_nonce existed --
+        # CREATE TABLE IF NOT EXISTS above leaves an existing table alone.
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(presence_nonces)")}
+        if "claimed_for_nonce" not in existing:
+            conn.execute("ALTER TABLE presence_nonces ADD COLUMN claimed_for_nonce TEXT")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS presence_nonce_records ("
+            "presence_nonce TEXT NOT NULL, record_uid TEXT NOT NULL, "
+            "PRIMARY KEY (presence_nonce, record_uid))")
     finally:
         conn.close()
 

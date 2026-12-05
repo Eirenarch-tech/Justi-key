@@ -229,6 +229,38 @@ class TestTheApplicationHoldsNoKey(CustodianProcessTest):
         self.assertEqual(opened[0]["location"], LOCATION)
         self.assertEqual(service.last_presence["custody"], "software")
 
+    def test_one_confirmation_discloses_every_sighting_the_approval_covers(self):
+        """A plate seen more than once in the approved window is the ordinary
+        case, not an edge case: one proof of presence must open all of them,
+        the same as the non-custodian path, not crash on the second row and
+        burn the approval's budget for nothing (the bug this test guards)."""
+        second_id = models.insert_event(
+            self.conn, PLATE, timeutil.to_canonical(self.now - timedelta(minutes=30)),
+            "CAM-2", 0.99, "Second Sighting", "claimed",
+            source_ref=self.source, agreement_count=3)
+        self.record_ids[f"{PLATE}-second"] = second_id
+
+        statement, signature = self.statement_for()
+        proof_statement, proof = self.proof(statement)
+        service = self.service()
+        opened = service.disclose(self.rows_for(statement), statement, signature,
+                                  "officer1", proof_statement, proof)
+
+        self.assertEqual({o["plate"] for o in opened}, {PLATE})
+        self.assertEqual({o["location"] for o in opened}, {LOCATION, "Second Sighting"})
+        self.assertEqual(len(opened), 2)
+        # One human confirmation, one disclosure: the approval was spent once.
+        self.assertEqual(service.last_use_count, 1)
+
+        conn = db.get_connection(self.ledger)
+        try:
+            row = conn.execute(
+                "SELECT disclosure_count FROM authorization_usage WHERE nonce=?",
+                (statement["nonce"],)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(row["disclosure_count"], 1)
+
     def test_the_custodian_advertises_whether_it_is_attested(self):
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{self.port}/publickey", timeout=5) as response:
