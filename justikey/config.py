@@ -233,7 +233,7 @@ ANCHOR_INTERVAL_ENTRIES = int(os.environ.get("JUSTIKEY_ANCHOR_INTERVAL", 25))
 # tail truncation undeniable. See scripts/witness_server.py.
 WITNESS_URL = os.environ.get("JUSTIKEY_WITNESS_URL") or None
 WITNESS_TIMEOUT_SECONDS = float(os.environ.get("JUSTIKEY_WITNESS_TIMEOUT", 5.0))
-# A remote witness is the control that makes tail truncation undeniable, so
+# A remote witness is the control that makes tail truncation detectable, so
 # the checkpoint that proves it must not itself be interceptable or
 # alterable in transit: plain http:// is refused for anything but a loopback
 # witness. Off by default, like every other --lab-* escape hatch in this

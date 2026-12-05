@@ -129,7 +129,7 @@ list is in [docs/TESTING_SCOPE.md](docs/TESTING_SCOPE.md).
   re-sent to a host the operator did not configure. Plain `http://` to a
   non-loopback host is refused by every one of them, witness clients
   included — a witness checkpoint is what makes audit-tail truncation
-  undeniable, and an interceptable or alterable checkpoint undermines
+  detectable, and an interceptable or alterable checkpoint undermines
   exactly that — unless its own clearly named, off-by-default lab flag or
   setting allows it (`--lab-allow-insecure-http` for the edge agent;
   `--lab-allow-insecure-witness` or `JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1`

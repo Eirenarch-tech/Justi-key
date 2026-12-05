@@ -49,8 +49,11 @@ HTTPS and pinning checks for the new host and re-send the signature headers
 (or the bearer key in lab-unsigned mode) there. The ingest URL has to be the
 final URL. The batch did reach the configured server, so a resend after the
 URL is fixed may duplicate it. `scripts/simulator.py` applies the same
-redirect and plain-HTTP policy, and the disclosure clients, the witness
-clients (`anchor.py`, `scripts/verify_audit.py`) refuse redirects too.
+redirect and plain-HTTP policy, and the disclosure clients and the witness
+clients (`anchor.py`, `scripts/verify_audit.py`) refuse redirects too. The
+witness clients also refuse plain `http://` to anything but a loopback host,
+unless `JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1` or `--lab-allow-insecure-witness`
+is set.
 
 **Pin-only TLS (`--pin-sha256` without `--ca-file`) does not check the
 certificate's expiry**, and does not check its hostname or chain either:

@@ -282,6 +282,38 @@ class TestWitnessUrlPolicy(unittest.TestCase):
         self.assertIn("witness submission failed", output)
         self.assertNotIn("refusing plain HTTP", output)
 
+    def test_the_override_flag_is_silent_when_it_changes_nothing(self):
+        """Setting the flag has no effect on a loopback witness -- the
+        warning says the checkpoint CAN be intercepted, which is false
+        here, so it must not print when the flag did not actually widen
+        anything."""
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        captured = self._capture_stderr()
+        anchor.submit_to_witness(
+            {"seq": 1}, f"http://127.0.0.1:{server.server_address[1]}",
+            timeout=1, allow_insecure=True)
+        import time
+        time.sleep(0.5)
+        self.assertNotIn("WARNING: plain HTTP is allowed", captured.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

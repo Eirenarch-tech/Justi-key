@@ -277,12 +277,9 @@ def submit_to_witness(record, url, timeout=None, allow_insecure=None):
     timeout = timeout or config.WITNESS_TIMEOUT_SECONDS
     resolved_allow_insecure = (config.WITNESS_ALLOW_INSECURE_HTTP
                               if allow_insecure is None else allow_insecure)
-    if resolved_allow_insecure:
-        print("[justikey] WARNING: plain HTTP is allowed to a non-loopback witness "
-              "(JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS or --lab-allow-insecure-witness is "
-              "set). The checkpoint can be read or altered in transit.", file=sys.stderr)
 
     def _send():
+        import urllib.parse
         from urllib import error, request
         from . import edge_transport
         target = url.rstrip("/") + "/anchors"
@@ -290,8 +287,15 @@ def submit_to_witness(record, url, timeout=None, allow_insecure=None):
         req = request.Request(target, data=body, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
+            parsed = urllib.parse.urlparse(target)
+            if (resolved_allow_insecure and parsed.scheme == "http"
+                    and not edge_transport.is_loopback_host(parsed.hostname)):
+                print("[justikey] WARNING: plain HTTP is allowed to a non-loopback "
+                      "witness (JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS or "
+                      "--lab-allow-insecure-witness is set). The checkpoint can be "
+                      "read or altered in transit.", file=sys.stderr)
             # The witness is the control that makes tail truncation
-            # undeniable, so its checkpoint must not itself be
+            # detectable, so its checkpoint must not itself be
             # interceptable or alterable in transit -- and it has no
             # business redirecting a checkpoint POST either way.
             edge_transport.check_remote_url(
