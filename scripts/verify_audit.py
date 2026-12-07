@@ -115,13 +115,21 @@ def load_anchor_file(path):
     return out
 
 
+class _WitnessRefusedByPolicy(ValueError):
+    """The verifier itself declined to fetch the witness: plain http:// to a
+    non-loopback host, an unsupported URL scheme, or a redirect. Nothing was
+    learned about the witness either way, so main() reports this as "witness
+    not checked" rather than "witness unreachable". Still a ValueError, so
+    callers that catch ValueError are unaffected."""
+
+
 class _NoRedirects(request.HTTPRedirectHandler):
     """Refuse every redirect. A witness has no reason to send us elsewhere, and
     an independent verifier must not be steered to a different host's answer.
     (Kept local: this script deliberately does not import the justikey package.)"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError(f"the witness answered HTTP {code} (a redirect); refusing to follow it")
+        raise _WitnessRefusedByPolicy(f"the witness answered HTTP {code} (a redirect); refusing to follow it")
 
 
 def _is_loopback_host(host):
@@ -139,14 +147,14 @@ def _is_loopback_host(host):
 def fetch_witness_anchors(url, timeout=10.0, allow_insecure=False):
     parsed = parse.urlparse(url)
     if parsed.scheme not in ("http", "https"):
-        raise ValueError("witness URL must be http:// or https://")
+        raise _WitnessRefusedByPolicy("witness URL must be http:// or https://")
     if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname):
         if not allow_insecure:
             # An independent witness is the check that survives a compromise
             # of this host; its checkpoints must not themselves be
             # interceptable or alterable on the way back, or that
             # independence is theater.
-            raise ValueError(
+            raise _WitnessRefusedByPolicy(
                 f"refusing plain HTTP to {parsed.hostname!r} for witness: this must not cross "
                 "a network unencrypted. Use an https:// URL, or "
                 "JUSTIKEY_LAB_ALLOW_INSECURE_WITNESS=1 or --lab-allow-insecure-witness for a "
@@ -291,6 +299,10 @@ def main():
         try:
             witness_anchors = fetch_witness_anchors(
                 args.witness, allow_insecure=args.lab_allow_insecure_witness)
+        except _WitnessRefusedByPolicy as exc:
+            # Refused locally before (or instead of) trusting the answer: the
+            # witness may be perfectly reachable, we just did not check it.
+            report("witness", False, f"witness not checked: {exc}")
         except (error.URLError, OSError, json.JSONDecodeError, ValueError) as exc:
             report("witness", False, f"witness unreachable: {exc!r}")
         else:

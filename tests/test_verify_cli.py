@@ -8,6 +8,7 @@ coverage, since a bug there would not be caught by the package's tests.
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -157,6 +158,63 @@ class TestWitnessUrlPolicy(unittest.TestCase):
             sys.stderr = old_stderr
         self.assertIn("WARNING", captured.getvalue())
         self.assertIn("non-loopback witness", captured.getvalue())
+
+
+class TestWitnessReportWording(unittest.TestCase):
+    """When the verifier refuses the witness itself (plain http:// to a
+    non-loopback host, a bad scheme, or a redirect), nothing was learned about
+    the witness, so the report says "witness not checked". A genuine network
+    failure still says "witness unreachable". Both still fail the run."""
+
+    setUp = TestStandaloneVerifier.setUp
+    tearDown = TestStandaloneVerifier.tearDown
+
+    def run_cli(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JUSTIKEY_")}
+        env["JUSTIKEY_ANCHOR_KEY"] = KEY.hex()
+        return subprocess.run(
+            [sys.executable, os.path.join(ROOT, "scripts", "verify_audit.py"),
+             "--anchors", self.store.path, *args, self.db_path],
+            capture_output=True, text=True, env=env, timeout=30)
+
+    def test_policy_refusal_says_witness_not_checked(self):
+        out = self.run_cli("--witness", "http://192.0.2.1:1")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("witness not checked: refusing plain HTTP", out.stdout)
+        self.assertNotIn("witness unreachable", out.stdout)
+
+    def test_unsupported_scheme_says_witness_not_checked(self):
+        out = self.run_cli("--witness", "ftp://192.0.2.1:1")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("witness not checked: witness URL must be http:// or https://", out.stdout)
+
+    def test_redirect_refusal_says_witness_not_checked(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:1/anchors")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        out = self.run_cli("--witness", f"http://127.0.0.1:{server.server_address[1]}")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("witness not checked: the witness answered HTTP 302 (a redirect)", out.stdout)
+
+    def test_network_failure_still_says_witness_unreachable(self):
+        out = self.run_cli("--witness", "http://127.0.0.1:1")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("witness unreachable", out.stdout)
+        self.assertNotIn("witness not checked", out.stdout)
 
 
 if __name__ == "__main__":
