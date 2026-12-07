@@ -97,8 +97,7 @@ def check_ingest_url(url, allow_insecure=False):
     deliberate flag, never a default.
     """
     return check_remote_url(
-        url, "ingest (plate data must not cross a network unencrypted; see "
-        "docs/edge-transport.md)", allow_insecure=allow_insecure,
+        url, "ingest", allow_insecure=allow_insecure,
         override_hint="--lab-allow-insecure-http")
 
 

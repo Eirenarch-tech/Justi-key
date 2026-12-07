@@ -230,7 +230,7 @@ ANCHOR_INTERVAL_ENTRIES = int(os.environ.get("JUSTIKEY_ANCHOR_INTERVAL", 25))
 
 # Optional independent witness. Anchors are also POSTed here, to a service
 # outside this application's trust domain -- the control that actually makes
-# tail truncation undeniable. See scripts/witness_server.py.
+# tail truncation detectable. See scripts/witness_server.py.
 WITNESS_URL = os.environ.get("JUSTIKEY_WITNESS_URL") or None
 WITNESS_TIMEOUT_SECONDS = float(os.environ.get("JUSTIKEY_WITNESS_TIMEOUT", 5.0))
 # A remote witness is the control that makes tail truncation detectable, so
