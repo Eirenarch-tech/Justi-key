@@ -9,12 +9,10 @@ of this repository and of the local demo it ships.
 Please report vulnerabilities **privately**. Do not open a public GitHub
 issue, discussion, or pull request that includes exploit details.
 
-**1. GitHub private vulnerability reporting (preferred once enabled).**
-Use the private advisory form at
-[https://github.com/Eirenarch-tech/Justi-key/security/advisories/new](https://github.com/Eirenarch-tech/Justi-key/security/advisories/new)
-if that page is available. Enabling private vulnerability reporting is a
-repository-administrator setting. If the form is not yet enabled, use the
-email contact below.
+**1. GitHub private vulnerability reporting (primary).**
+Open the repository's Security tab, click "Report a vulnerability", and use
+the private advisory form at
+[https://github.com/Eirenarch-tech/Justi-key/security/advisories/new](https://github.com/Eirenarch-tech/Justi-key/security/advisories/new).
 
 **2. Email.** Write to
 [security@eirenarchgroup.com](mailto:security@eirenarchgroup.com).
